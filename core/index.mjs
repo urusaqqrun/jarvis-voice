@@ -25,6 +25,6 @@ export { judgeUtterance, judgeInField, planOutput, pickTarget, navigationIntent,
 export { createDraftWriter, LIVE_PAUSE_MS } from './draft.mjs';
 export { createSegmenter, heardText, speechBubble, SEGMENT_PAUSE_MS, PASTE_AFTER_MS, MAX_SEGMENT_CHARS } from './segment.mjs';
 export { bubbleContent, stepText, clipHead, BUBBLE_HOLD_MS, BUBBLE_MAX_CHARS } from './bubble.mjs';
-export { createVoiceprint, createRemoteVoiceprint, passesGate, pickEnrollment, cosine, normalize, meanVector, VOICEPRINT_THRESHOLD, VOICEPRINT_MIN_SECONDS, VOICEPRINT_SHORT_THRESHOLD, ENROLL_SECONDS, REMOTE_VOICEPRINT_MODEL } from './voiceprint.mjs';
+export { createVoiceprint, createRemoteVoiceprint, passesGate, continuationGate, pickEnrollment, cosine, normalize, meanVector, VOICEPRINT_THRESHOLD, VOICEPRINT_MIN_SECONDS, VOICEPRINT_SHORT_THRESHOLD, CONTINUE_GAP_MS, ENROLL_SECONDS, REMOTE_VOICEPRINT_MODEL } from './voiceprint.mjs';
 
 export const CORE_VERSION = '1.0.0';

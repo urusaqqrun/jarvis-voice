@@ -60,7 +60,16 @@ function startSpeech(voiceprint, extra = {}) {
       sample += 2400;
     }
   };
-  return { session, errors, say };
+  // 照順序放幾段聲音：[講不講話, 幾個 100 ms]（接著講的短句要控制停多久）
+  const play = (pieces) => {
+    for (const [talking, count] of pieces) {
+      for (let n = 0; n < count; n += 1) {
+        session.push(batch(talking ? 0.08 : 0.002), { startSample: sample, at: origin + (sample + 2400) / 24 });
+        sample += 2400;
+      }
+    }
+  };
+  return { session, errors, say, play };
 }
 
 test('後端算聲紋：開線先送擋法再送聲音；每句 commit 前附這句幾秒；擋掉的句子不等字，放行的照常出字', async () => {
@@ -97,6 +106,49 @@ test('後端算聲紋：開線先送擋法再送聲音；每句 commit 前附這
   assert.deepEqual(turns.map((t) => t.pass), [false, true]);
   assert.equal(FakeSocket.all.length, 1);
   assert.deepEqual(errors, []);
+  session.close();
+});
+
+test('接著講的短句：上一句判過是你、停不到 2 秒又講一小段，commit 前送長句門檻的擋法、之後換回來；停太久、上一句被擋或還沒判完、長句都照原本的', async () => {
+  const gate = { reference: [1, 0], threshold: 0.3, shortThreshold: 0.4, minSeconds: 1.5 };
+  const { session, play } = startSpeech({ config: () => gate, onTurn: () => false });
+  await tick();
+  const socket = FakeSocket.all[0];
+  socket.open();
+  socket.emit({ type: 'voiceprint.ready', model: core.REMOTE_VOICEPRINT_MODEL });
+  const commits = () => socket.of('input_audio_buffer.commit');
+  const judge = (index, pass) => socket.emit({ type: 'voiceprint.turn', commit_event_id: commits()[index].event_id, pass, score: pass ? 0.6 : 0.1, seconds: 1, embedding: null });
+  // 從第幾則起送了什麼（聲音不列；擋法列短句門檻）
+  const sentFrom = (from) => socket.sent.slice(from).filter((e) => e.type !== 'input_audio_buffer.append')
+    .map((e) => (e.type === 'voiceprint.config' ? `config ${e.short_threshold}` : e.type));
+  const speak = async (pieces) => { const from = socket.sent.length; play(pieces); await tick(50); return sentFrom(from); };
+
+  // 你的長句（講 2 秒、停 1 秒切句），後端判過
+  assert.deepEqual(await speak([[false, 10], [true, 20], [false, 10]]), ['voiceprint.turn_info', 'input_audio_buffer.commit']);
+  judge(0, true);
+  // 停 1 秒又講 0.6 秒的句尾：這句照長句的門檻判，commit 後換回來
+  assert.deepEqual(await speak([[true, 6], [false, 10]]), ['config 0.3', 'voiceprint.turn_info', 'input_audio_buffer.commit', 'config 0.4']);
+  judge(1, true);
+  // 停 2.5 秒才冒出來的短句：照短句門檻
+  assert.deepEqual(await speak([[false, 15], [true, 6], [false, 10]]), ['voiceprint.turn_info', 'input_audio_buffer.commit']);
+  judge(2, false);
+  // 上一句被擋：接著講的短句照短句門檻
+  assert.deepEqual(await speak([[true, 6], [false, 10]]), ['voiceprint.turn_info', 'input_audio_buffer.commit']);
+  // 上一句還沒判完：照短句門檻
+  assert.deepEqual(await speak([[true, 6], [false, 10]]), ['voiceprint.turn_info', 'input_audio_buffer.commit']);
+  judge(3, true);
+  judge(4, true);
+  // 長句本來就用長句門檻：不換
+  assert.deepEqual(await speak([[true, 20], [false, 10]]), ['voiceprint.turn_info', 'input_audio_buffer.commit']);
+
+  // 規則本身：短句門檻沒有比較嚴、長句、上一句不是你、停太久都不換
+  const previous = { pass: true, endMs: 1000 };
+  assert.deepEqual(core.continuationGate(gate, { seconds: 0.6, startMs: 2000, previous }), { ...gate, shortThreshold: 0.3 });
+  assert.equal(core.continuationGate({ ...gate, shortThreshold: 0.3 }, { seconds: 0.6, startMs: 2000, previous }), null);
+  assert.equal(core.continuationGate(gate, { seconds: 1.5, startMs: 2000, previous }), null);
+  assert.equal(core.continuationGate(gate, { seconds: 0.6, startMs: 2000, previous: { pass: false, endMs: 1000 } }), null);
+  assert.equal(core.continuationGate(gate, { seconds: 0.6, startMs: 1000 + core.CONTINUE_GAP_MS + 1, previous }), null);
+  assert.equal(core.continuationGate(null, { seconds: 0.6, startMs: 2000, previous }), null);
   session.close();
 });
 

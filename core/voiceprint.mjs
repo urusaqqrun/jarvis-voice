@@ -26,6 +26,11 @@
 //     雷軍講話中穿插劉德華、fangjun（同一批錄音條件、聲音像）通過 38.5% → 7.7%。
 //   - 10/19 也試過：放寬到 0.2／0.05（同場旁人大多會過）、依個人往上調（比對群、跨場次的分數，換場次本人被擋變多），都不採用。
 //
+// 接著講的短句（continuationGate）：上一句判過是你，停不到 2 秒又講了一小段（句尾、補一兩個字），這句照長句的門檻判。
+//   講話中間停超過 0.85 秒就斷成一句（core/turns.mjs），句尾常被切成單獨的短句；短句只有一兩秒，聲紋本來就不準，
+//   單獨用短句門檻判，句尾就被當成別人略過（實測本人 0.2～1.2 秒的句尾 0.32～0.40，前面那句 0.33～0.62 都放行）。
+//   單獨冒出來的雜音、旁人的短話照樣用短句門檻；上一句被擋、還沒判完、停太久都不算接著講。
+//
 // 「這是我的話」（confirm）：被擋掉的那句，使用者說是他講的（App 聽寫列的按鈕，那句的字另外補回去，見 core/transcription.mjs 的 claim）：
 //   - 分數連打底門檻都不到：參考聲紋跟你現在的聲音對不上（學錯了、換了環境或麥克風），從這句重學——舊的樣本丟掉，
 //     這句當第一個樣本，接下來講的話照常轉寫、順便錄樣本，湊滿 10 秒自動學好（跟偏好設定的重錄一樣，不用另外去按）。
@@ -36,6 +41,7 @@
 export const VOICEPRINT_THRESHOLD = 0.3;
 export const VOICEPRINT_MIN_SECONDS = 1.5; // 比這短的句子用 VOICEPRINT_SHORT_THRESHOLD
 export const VOICEPRINT_SHORT_THRESHOLD = 0.4;
+export const CONTINUE_GAP_MS = 2000; // 接著講：上一句講完到這句開口不到這麼久
 // 錄樣本要收到這麼多秒的講話：實測 3 秒自己被擋 19%、5～10 秒約 1 成、10 秒以上沒有再變好
 export const ENROLL_SECONDS = 10;
 const ENROLL_MIN_TURN = 1; // 錄樣本只收 1 秒以上的句子
@@ -85,6 +91,14 @@ export function pickEnrollment(items) {
   const near = items.filter((x) => x === best || cosine(x.v, best.v) >= ENROLL_CLUSTER);
   const center = meanVector(near);
   return items.filter((x) => cosine(x.v, center) >= ENROLL_CLUSTER);
+}
+
+// 接著講的短句這句要用的擋法：短句門檻換成長句的（規則見檔頭）；不是接著講的短句回 null，照原本的擋法。
+// previous：序號緊接在這句前面那句判過的結果 { pass, endMs }，還沒判完是 null；startMs、endMs 跟句子的時間同一個起點
+export function continuationGate(gate, { seconds, startMs, previous }) {
+  if (!gate || !(seconds < gate.minSeconds) || !(gate.shortThreshold > gate.threshold)) return null;
+  if (!previous?.pass || !(startMs - previous.endMs <= CONTINUE_GAP_MS)) return null;
+  return { ...gate, shortThreshold: gate.threshold };
 }
 
 // 後端照這條擋（CubeLV ai_prompt、平行沙盒 control 各寫一份同樣的判斷）：沒有擋法（還在錄樣本）、算不出聲紋都放行；

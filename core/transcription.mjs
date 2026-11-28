@@ -7,6 +7,7 @@
 //   - 每句逐字稿照講的順序排，帶這句講話的起訖時間（onItem）。
 //   - 只聽使用者的聲音（voiceprint 選項，手機不裝模型）：開線先送 voiceprint.config（參考聲紋與門檻，還在錄樣本是 null），
 //     每句 commit 前送 voiceprint.turn_info（這句講了幾秒）；後端算聲紋，不像就整句不送 OpenAI，回 voiceprint.turn。
+//     接著上一句講的短句（core/voiceprint.mjs 的 continuationGate）：commit 前先送一份短句門檻換成長句的 voiceprint.config，commit 後送回原本的。
 //     舊後端不認這些事件（OpenAI 回錯，帶 voiceprint_ 開頭的 event_id）：記成不支援、不重連，照常轉寫。
 //   - 「這是我的話」（claim）：後端擋掉的那句，聲音先留在這裡（最多 MAX_HELD 句）。使用者說是他講的，就另開一條連線只轉這句
 //     （transcribeClip，不送聲紋設定，後端不擋），字照講的順序放回去（onItem 帶 claimed）；聲紋那邊記成你的（voiceprint.onClaim），
@@ -15,6 +16,7 @@
 
 import { TurnSplitter } from './turns.mjs';
 import { joinPolished } from './dictation.mjs';
+import { continuationGate } from './voiceprint.mjs';
 
 export const MAX_RECONNECTS = 4;
 const OPEN_TIMEOUT_MS = 10_000;
@@ -101,6 +103,10 @@ export function createTranscriber({
   let openWaiters = [];
   let voiceprintState = 'unknown'; // unknown（還沒回）、ready（後端會擋）、unsupported（舊後端）
   const voiceprintSeen = new Set(); // 已經交給 onTurn 的句子（斷線重送同一句不記兩次樣本）
+  // 接著講的短句看上一句（core/voiceprint.mjs 的 continuationGate）：送出去等判斷的句子 commit event_id → { sequence, endMs }，
+  // lastJudged 是序號最大的那句判過的結果
+  const judging = new Map();
+  let lastJudged = null;
   const held = new Map(); // 聲紋擋掉、還可以補回的句子：序號 → { sequence, startMs, endMs, audio, event, claiming, learned }
   let claimsInFlight = 0;
   const claimAbort = new AbortController(); // 關掉時，正在補回的那幾條一起關
@@ -193,17 +199,17 @@ export function createTranscriber({
 
   const voiceprintOn = () => !!voiceprint && voiceprintState !== 'unsupported';
   const voiceprintEventId = () => `voiceprint_${crypto.randomUUID()}`;
+  const voiceprintConfigMessage = (gate) => JSON.stringify({
+    type: 'voiceprint.config',
+    event_id: voiceprintEventId(),
+    reference: gate?.reference ?? null,
+    threshold: gate?.threshold ?? null,
+    short_threshold: gate?.shortThreshold ?? null,
+    min_seconds: gate?.minSeconds ?? null,
+  });
   const sendVoiceprintConfig = (socket = ws) => {
     if (!voiceprintOn() || !socket || socket.readyState !== 1) return;
-    const gate = voiceprint.config();
-    socket.send(JSON.stringify({
-      type: 'voiceprint.config',
-      event_id: voiceprintEventId(),
-      reference: gate?.reference ?? null,
-      threshold: gate?.threshold ?? null,
-      short_threshold: gate?.shortThreshold ?? null,
-      min_seconds: gate?.minSeconds ?? null,
-    }));
+    socket.send(voiceprintConfigMessage(voiceprint.config()));
   };
 
   const reportHeld = () => onSkipped?.([...held.values()].map(({ sequence, startMs, endMs, event, claiming }) => ({
@@ -253,13 +259,21 @@ export function createTranscriber({
       } else {
         commitsWaitingForIds.push(op.turn);
         // 這句講了幾秒（後端算聲紋時，短句用短句的門檻；後端自己只看得到含句首句尾靜音的長度）
+        let continued = null;
         if (voiceprintOn() && Number.isFinite(op.turn.startMs) && Number.isFinite(op.turn.endMs)) {
+          const seconds = Math.max(0, op.turn.endMs - op.turn.startMs) / 1000;
+          // 接著上一句講的短句：這句前面先送長句門檻的擋法，commit 之後換回來（後端一則一則照順序處理）
+          const previous = lastJudged?.sequence === op.turn.sequence - 1 ? lastJudged : null;
+          continued = continuationGate(voiceprint.config(), { seconds, startMs: op.turn.startMs, previous });
+          if (continued) ws.send(voiceprintConfigMessage(continued));
+          judging.set(op.turn.eventId, { sequence: op.turn.sequence, endMs: op.turn.endMs });
+          if (judging.size > 64) judging.delete(judging.keys().next().value); // 後端一直沒判（不該發生）：別一直長
           ws.send(JSON.stringify({
-            type: 'voiceprint.turn_info', event_id: voiceprintEventId(), commit_event_id: op.turn.eventId,
-            seconds: Math.max(0, op.turn.endMs - op.turn.startMs) / 1000,
+            type: 'voiceprint.turn_info', event_id: voiceprintEventId(), commit_event_id: op.turn.eventId, seconds,
           }));
         }
         ws.send(JSON.stringify({ type: 'input_audio_buffer.commit', event_id: op.turn.eventId }));
+        if (continued) sendVoiceprintConfig();
       }
       sent.push(op);
     }
@@ -293,6 +307,11 @@ export function createTranscriber({
     }
     if (event.type === 'voiceprint.turn') {
       const id = event.commit_event_id;
+      const judged = judging.get(id);
+      if (judged) {
+        judging.delete(id);
+        if (!lastJudged || judged.sequence > lastJudged.sequence) lastJudged = { ...judged, pass: event.pass !== false };
+      }
       if (id && !voiceprintSeen.has(id)) {
         voiceprintSeen.add(id);
         if (voiceprint?.onTurn?.(event)) sendVoiceprintConfig();

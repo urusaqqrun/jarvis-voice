@@ -284,10 +284,15 @@ export const CORE_VERSION: string;
 export const VOICEPRINT_THRESHOLD: number;
 export const VOICEPRINT_MIN_SECONDS: number;
 export const VOICEPRINT_SHORT_THRESHOLD: number;
+/** 接著講：上一句講完到這句開口不到這麼久（continuationGate） */
+export const CONTINUE_GAP_MS: number;
 export const ENROLL_SECONDS: number;
 export const REMOTE_VOICEPRINT_MODEL: string;
 /** 給後端的擋法：參考聲紋與門檻（短於 minSeconds 用 shortThreshold） */
 export interface VoiceprintGate { reference: number[]; threshold: number; shortThreshold: number; minSeconds: number }
+/** 接著講的短句（上一句判過是你、停不到 CONTINUE_GAP_MS 又講一小段）這句要用的擋法：短句門檻換成長句的；不是的話回 null。
+ *  previous：序號緊接在這句前面那句判過的結果，還沒判完是 null */
+export function continuationGate(gate: VoiceprintGate | null, turn: { seconds: number; startMs: number; previous: { pass: boolean; endMs: number } | null }): VoiceprintGate | null;
 export function passesGate(gate: VoiceprintGate | null, score: number | null | undefined, sec: number): boolean;
 export interface VoiceprintSaved { model: string; at: number; enrolled: number[][]; recent: number[][]; pending: { v: number[]; sec: number }[]; session?: { at: number; score: number }[]; claims?: { at: number; score: number }[] }
 /** 每句判斷完：畫面只拿來說略過了幾句（聲紋在背景學，不顯示建立中、還要講幾秒） */
