@@ -184,6 +184,8 @@ export interface SkippedTurn { sequence: number; startMs: number; endMs: number;
 /** 後端每句回來的聲紋結果 */
 export interface VoiceprintTurnEvent { type: 'voiceprint.turn'; commit_event_id: string; pass: boolean; score: number | null; seconds: number; embedding: number[] | null; ms?: number }
 export interface TranscriptionVoiceprint {
+  /** 要後端用哪一版算聲紋（REMOTE_VOICEPRINT_MODEL）；沒給，後端照最早那版 */
+  model?: string;
   config(): VoiceprintGate | null;
   /** 後端回 voiceprint.ready（帶模型名稱）；回傳 true＝擋法變了，再送一次 */
   onReady?(info: { model?: string }): boolean;
@@ -312,8 +314,8 @@ export interface VoiceprintVerdict { pass: boolean; verdict: 'enrolling' | 'enro
 export function createVoiceprint(opts?: { state?: { enrolled?: number[][]; recent?: number[][]; pending?: { v: number[]; sec: number }[]; session?: { at: number; score: number }[]; claims?: { at: number; score: number }[] }; threshold?: number; minSeconds?: number; shortThreshold?: number; now?: () => number }): {
   enrolled(): boolean;
   judge(v: ArrayLike<number>, sec: number, opts?: { dryRun?: boolean }): VoiceprintVerdict;
-  /** 「這是我的話」：被擋掉的那句是使用者講的。分數不到打底門檻就從這句重學（relearn）；有到就加進最近的聲音、這一場門檻不高過它 */
-  confirm(v: ArrayLike<number>, sec: number, score: number | null): { relearn: boolean };
+  /** 「這是我的話」：被擋掉的那句是使用者講的。加進最近的聲音、這一場門檻不高過它；錄好的樣本不動 */
+  confirm(v: ArrayLike<number>, sec: number, score: number | null): void;
   /** 這一場的長句門檻（同一場放行的長句滿 3 句後跟著分數往上提） */
   threshold(): number;
   gate(): VoiceprintGate | null;

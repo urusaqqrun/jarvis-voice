@@ -573,29 +573,29 @@ test('先確認是你才擋：改成不擋時，核心把擋掉的句子另開�
   session.close();
 });
 
-test('這是我的話（confirm）：分數連打底都不到＝聲紋學錯了，從按的這幾句重學；有到打底只是被這一場的門檻擋掉，就加進最近的聲音、這一場門檻降回那句以下（不低於打底）', () => {
+test('這是我的話（confirm）：錄好的樣本不動，按的那句加進最近的聲音、這一場門檻降回那句以下（不低於打底）', () => {
   let t = 0;
   const voice = voices(23);
   const vp = core.createVoiceprint({ now: () => t });
   for (let i = 0; i < 4; i += 1) vp.judge(voice(0), 3);
   assert.equal(vp.enrolled(), true);
-  // 學錯的聲紋：自己的聲音（axis 2）0.2 被擋。按「這是我的話」三句就重學好
+  // 分數連打底都不到（0.2）也不丟樣本：那句只是這一場的聲音
+  const enrolledBefore = vp.state().enrolled;
   const mine = voice(2);
   assert.equal(vp.judge(mine, 4, { dryRun: true }).pass, false);
-  assert.deepEqual(vp.confirm(mine, 4, 0.2), { relearn: true });
-  assert.equal(vp.gate(), null, '重學中：每句都放行');
-  assert.equal(vp.state().pending.length, 1, '按的這句是第一個樣本');
-  assert.deepEqual(vp.confirm(voice(2), 4, 0.26), { relearn: false }, '重學中再按：當樣本');
-  vp.confirm(voice(2), 4, 0.18);
-  assert.equal(vp.enrolled(), true, '三句湊滿 10 秒：學好了');
-  assert.equal(vp.judge(voice(2), 3, { dryRun: true }).pass, true, '自己的聲音過了');
+  assert.equal(vp.confirm(mine, 4, 0.2), undefined);
+  assert.equal(vp.state().enrolled, enrolledBefore, '錄好的樣本不動');
+  assert.equal(vp.state().recent.length, 1, '按的這句加進最近的聲音');
+  assert.notEqual(vp.gate(), null, '照樣擋旁人');
+  assert.equal(vp.threshold(), 0.3, '這一場的門檻不高過打底');
+  t += 11 * 60 * 1000;
 
   // 被這一場往上提的門檻擋掉（0.42 < 0.5）：加進最近的聲音，這一場門檻降到 0.37
   const at = scorer(vp, voice);
   for (let i = 0; i < 3; i += 1) { t += 20000; vp.judge(at(0.99), 1.8); }
   assert.equal(vp.threshold(), 0.5);
   const recentBefore = vp.state().recent.length;
-  assert.deepEqual(vp.confirm(at(0.42), 3, 0.42), { relearn: false });
+  vp.confirm(at(0.42), 3, 0.42);
   assert.equal(vp.state().recent.length, recentBefore + 1, '加進最近的聲音');
   assert.ok(Math.abs(vp.threshold() - 0.37) < 1e-9, `${vp.threshold()}`);
   assert.ok(Math.abs(vp.gate().shortThreshold - 0.37) < 1e-9, '短句也跟著降');
@@ -613,16 +613,18 @@ test('這是我的話（confirm）：分數連打底都不到＝聲紋學錯了�
   assert.deepEqual(vp.state().claims, []);
 });
 
-test('這是我的話（前端記樣本）：onClaim 記成你的、存檔；擋法變了回 true', () => {
+test('這是我的話（前端記樣本）：onClaim 記成你的、存檔，錄好的樣本不動；擋法變了回 true', () => {
   const voice = voices(29);
   let saved = null;
   const store = { load: () => saved, save: (s) => { saved = s; }, clear: () => { saved = null; } };
   const remote = core.createRemoteVoiceprint({ store });
   for (let i = 0; i < 4; i += 1) remote.transcription.onTurn({ type: 'voiceprint.turn', commit_event_id: `c${i}`, pass: true, score: null, seconds: 3, embedding: voice(0) });
   assert.equal(remote.enrolled(), true);
-  assert.equal(remote.transcription.onClaim({ type: 'voiceprint.turn', commit_event_id: 'x', pass: false, score: 0.1, seconds: 4, embedding: voice(3) }), true, '重學：擋法變了');
-  assert.equal(remote.transcription.config(), null);
-  assert.equal(saved.enrolled.length, 0, '存檔也是重學中');
-  assert.equal(saved.pending.length, 1);
+  const enrolledBefore = saved.enrolled.length;
+  assert.equal(remote.transcription.onClaim({ type: 'voiceprint.turn', commit_event_id: 'x', pass: false, score: 0.1, seconds: 4, embedding: voice(3) }), true, '加進最近的聲音：參考聲紋換了');
+  assert.notEqual(remote.transcription.config(), null, '照樣擋旁人');
+  assert.equal(saved.enrolled.length, enrolledBefore, '存檔裡錄好的樣本不動');
+  assert.equal(saved.recent.length, 1, '按的這句存進最近的聲音');
+  assert.equal(saved.model, core.REMOTE_VOICEPRINT_MODEL);
   assert.equal(remote.transcription.onClaim({ type: 'voiceprint.turn', commit_event_id: 'y', pass: false, score: 0.1, seconds: 4, embedding: null }), false, '沒有聲紋：不記');
 });

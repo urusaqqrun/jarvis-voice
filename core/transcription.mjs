@@ -5,7 +5,7 @@
 //   - 連線斷了或 OpenAI 回錯（手機換網路、連線滿 10 分鐘被關掉）：重開連線，把還沒拿到逐字稿的聲音與斷句照原順序重送；
 //     連續失敗 maxReconnects 次才放棄（onError 一次），不讓一次失誤把整段錄音判死。
 //   - 每句逐字稿照講的順序排，帶這句講話的起訖時間（onItem）。
-//   - 只聽使用者的聲音（voiceprint 選項，手機不裝模型）：開線先送 voiceprint.config（參考聲紋與門檻，還在錄樣本是 null），
+//   - 只聽使用者的聲音（voiceprint 選項，手機不裝模型）：開線先送 voiceprint.config（要哪一版的聲紋、參考聲紋與門檻，還在錄樣本是 null），
 //     每句 commit 前送 voiceprint.turn_info（這句講了幾秒）；後端算聲紋，不像就整句不送 OpenAI，回 voiceprint.turn。
 //     接著上一句講的短句（core/voiceprint.mjs 的 continuationGate）：commit 前先送一份短句門檻換成長句的 voiceprint.config，commit 後送回原本的。
 //     舊後端不認這些事件（OpenAI 回錯，帶 voiceprint_ 開頭的 event_id）：記成不支援、不重連，照常轉寫。
@@ -203,6 +203,7 @@ export function createTranscriber({
   const voiceprintConfigMessage = (gate) => JSON.stringify({
     type: 'voiceprint.config',
     event_id: voiceprintEventId(),
+    model: voiceprint?.model ?? null,
     reference: gate?.reference ?? null,
     threshold: gate?.threshold ?? null,
     short_threshold: gate?.shortThreshold ?? null,

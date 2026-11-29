@@ -31,12 +31,10 @@
 //   單獨用短句門檻判，句尾就被當成別人略過（實測本人 0.2～1.2 秒的句尾 0.32～0.40，前面那句 0.33～0.62 都放行）。
 //   單獨冒出來的雜音、旁人的短話照樣用短句門檻；上一句被擋、還沒判完、停太久都不算接著講。
 //
-// 「這是我的話」（confirm）：被擋掉的那句，使用者說是他講的（App 聽寫列的按鈕，那句的字另外補回去，見 core/transcription.mjs 的 claim）：
-//   - 分數連打底門檻都不到：參考聲紋跟你現在的聲音對不上（學錯了、換了環境或麥克風），從這句重學——舊的樣本丟掉，
-//     這句當第一個樣本，接下來講的話照常轉寫、順便錄樣本，湊滿 10 秒自動學好（跟偏好設定的重錄一樣，不用另外去按）。
-//     11/06 user 在平行沙盒回報時自己的三句 0.16、0.26、0.20 全被擋（舊聲紋學錯了），自己去重錄之後馬上 0.66、0.84。
-//   - 有到打底、只是被這一場往上提的門檻（或短句門檻）擋掉：這句加進「最近的聲音」，這一場（10 分鐘）的門檻不高過這句的分數減 0.05，
-//     長句短句都是，但不低於打底 0.3（旁人最高 0.27）。
+// 「這是我的話」（confirm）：被擋掉的那句，使用者說是他講的（App 聽寫列、錄影列的按鈕，那句的字另外補回去，見 core/transcription.mjs 的 claim）：
+//   這句加進「最近的聲音」，這一場（10 分鐘）的門檻不高過這句的分數減 0.05，長句短句都是，但不低於打底 0.3（旁人最高 0.27）。
+//   錄好的樣本不動：按的那句只是這一場、這個環境的聲音，拿它當全部的樣本，換一場（環境、講話方式不同）就整段對不上。
+//   樣本真的學錯了（學到旁人的聲音）到偏好設定重錄。
 
 export const VOICEPRINT_THRESHOLD = 0.3;
 export const VOICEPRINT_MIN_SECONDS = 1.5; // 比這短的句子用 VOICEPRINT_SHORT_THRESHOLD
@@ -55,8 +53,10 @@ const SESSION_KEEP = 5; // 看最近這麼多句的中位數
 const SESSION_DELTA = 0.45; // 門檻＝中位數減這麼多
 const SESSION_CAP = 0.5;
 const CLAIM_MARGIN = 0.05; // 「這是我的話」：這一場的門檻不高過那句的分數減這麼多
-// 後端算聲紋用的模型（sherpa-onnx 3dspeaker_speech_campplus_sv_zh-cn_16k-common）：存檔記著，換了模型就重錄
-export const REMOTE_VOICEPRINT_MODEL = 'campplus-zh-cn-16k-common';
+// 後端算聲紋用的模型（sherpa-onnx 3dspeaker_speech_campplus_sv_zh-cn_16k-common）與算法：開線時跟後端講要這一版（voiceprint.config 的 model），
+// 存檔記著，跟這裡不一樣就重錄。@2：App 開麥克風拿原始聲音（關掉瀏覽器的降噪、自動增益、回音消除），
+// 後端 24 kHz 先濾掉 8 kHz 以上再轉 16 kHz（跟 JarvisVoice Mac 同一個轉法）。同一個人每一場聽起來一樣，分數才不會一場高一場低
+export const REMOTE_VOICEPRINT_MODEL = 'campplus-zh-cn-16k-common@2';
 
 export function normalize(v) {
   let n = 0;
@@ -180,23 +180,13 @@ export function createVoiceprint({ state = {}, threshold = VOICEPRINT_THRESHOLD,
       }
       return { pass: true, verdict: 'mine', score };
     },
-    // 「這是我的話」：被擋掉的那句（v、秒數、當時跟參考聲紋的分數）使用者說是他講的（規則見檔頭）。回傳 relearn：從這句重學
+    // 「這是我的話」：被擋掉的那句（v、秒數、當時跟參考聲紋的分數）使用者說是他講的（規則見檔頭）
     confirm(v, sec, score) {
-      if (!enrolled.length) { collect(v, sec); return { relearn: false }; }
-      if (score === null || score === undefined || score < threshold) {
-        enrolled = [];
-        recent = [];
-        pending = [];
-        session = [];
-        claims = [];
-        ref = null;
-        collect(v, sec);
-        return { relearn: true };
-      }
+      if (!enrolled.length) { collect(v, sec); return; }
       recent = [...recent, Array.from(v)].slice(-ADAPT_KEEP);
       refresh();
+      if (score === null || score === undefined) return;
       claims = [...claims.filter((x) => now() - x.at <= SESSION_MS), { at: now(), score: Math.round(score * 1e4) / 1e4 }];
-      return { relearn: false };
     },
     // 這一場的長句門檻
     threshold: current,
@@ -256,6 +246,7 @@ export function createRemoteVoiceprint({ store, onChange = () => {}, confirmFirs
     // 重錄：刪掉存的聲紋，從接下來講的話重新錄（正在轉寫的話，呼叫端再叫 updateVoiceprint() 把新的擋法送給後端）
     reset: clear,
     transcription: {
+      model: REMOTE_VOICEPRINT_MODEL,
       config,
       // 後端用的模型跟存檔的不一樣：存的聲紋比不了，重錄。回傳 true＝擋法變了，核心再送一次設定
       onReady(info) {
