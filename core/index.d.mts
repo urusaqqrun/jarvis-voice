@@ -193,6 +193,8 @@ export interface TranscriptionVoiceprint {
   onClaim?(event: VoiceprintTurnEvent): boolean;
   /** 這個後端不會擋（舊版、沒裝模型）：照常轉寫，畫面別再顯示「正在建立聲紋」 */
   onUnsupported?(): void;
+  /** 先確認是你才擋（createRemoteVoiceprint 的 confirmFirst）：剛改成不擋、擋掉的句子要補回時回 true 一次（核心補回，不記成你的聲音） */
+  takeRestore?(): boolean;
 }
 export interface Transcriber {
   append(bytes: Uint8Array): void;
@@ -300,8 +302,12 @@ export interface VoiceprintChange { enrolled: boolean; pass: boolean; verdict: V
 export function createRemoteVoiceprint(opts: {
   store: { load(): VoiceprintSaved | null; save(saved: VoiceprintSaved): void; clear(): void };
   onChange?: (change: VoiceprintChange) => void;
+  /** 先確認是你才擋（錄影用）：一場剛開始不擋，有長句判出是你才擋；連續 VOICEPRINT_FALLBACK_TURNS 句長句被擋就先不擋、擋掉的補回 */
+  confirmFirst?: boolean;
   threshold?: number; minSeconds?: number; shortThreshold?: number;
 }): { enrolled(): boolean; reset(): void; transcription: TranscriptionVoiceprint };
+/** 先確認是你才擋：擋著的時候連續這麼多句長句被擋，這一場先不擋 */
+export const VOICEPRINT_FALLBACK_TURNS: number;
 export interface VoiceprintVerdict { pass: boolean; verdict: 'enrolling' | 'enrolled' | 'short' | 'mine' | 'other'; score: number | null; kept?: number }
 export function createVoiceprint(opts?: { state?: { enrolled?: number[][]; recent?: number[][]; pending?: { v: number[]; sec: number }[]; session?: { at: number; score: number }[]; claims?: { at: number; score: number }[] }; threshold?: number; minSeconds?: number; shortThreshold?: number; now?: () => number }): {
   enrolled(): boolean;

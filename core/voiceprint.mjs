@@ -218,10 +218,18 @@ export function createVoiceprint({ state = {}, threshold = VOICEPRINT_THRESHOLD,
 //   store：{ load() → 存過的（沒有是 null）, save(存檔), clear() }。存哪由各 app 決定（CubeLV：裝置本機，每個帳號、每支麥克風一份）。
 //   onChange({ enrolled, pass, verdict, score })：每句判斷完（畫面只拿來說略過了幾句；還在學、剛學好都不顯示）。
 //   transcription.onClaim(event)：「這是我的話」，被擋掉的那句記成你的（核心的 claim 會叫，見 core/transcription.mjs）。
+//   confirmFirst：先確認是你才擋（錄影用，見下面）。
 // 回傳的 transcription 交給 createSpeechTranscription／createTranscriber 的 voiceprint 選項。
+//
+// 先確認是你才擋（confirmFirst）：一場剛開始不擋，有一句長句（VOICEPRINT_MIN_SECONDS 以上）判出是你，才開始擋旁人。
+//   擋著的時候連續 VOICEPRINT_FALLBACK_TURNS 句長句被擋、中間沒有一句長句判出是你，就當參考聲紋對不上你現在的聲音
+//   （換了地方、講話的方式），這一場先不擋，擋掉的句子補回來（transcription.takeRestore，核心補回、不記成你的聲音）；
+//   之後又有長句判出是你再擋。錄影時你的話被丟掉比旁人的話進逐字稿嚴重：聲紋整段對不上時（實測本人整段 0.07～0.35）一句都不丟。
+//   不擋的時候後端照樣算每句的聲紋送回來，這裡照樣判、照樣學。
+export const VOICEPRINT_FALLBACK_TURNS = 3;
 const gateChanged = (before, after) => after?.reference !== before?.reference || after?.threshold !== before?.threshold || after?.shortThreshold !== before?.shortThreshold;
 
-export function createRemoteVoiceprint({ store, onChange = () => {}, ...opts }) {
+export function createRemoteVoiceprint({ store, onChange = () => {}, confirmFirst = false, ...opts }) {
   let saved = null;
   try { saved = store.load(); } catch { /* 讀不到就重錄 */ }
   const vp = createVoiceprint({ ...opts, state: saved?.model === REMOTE_VOICEPRINT_MODEL ? saved : {} });
@@ -239,12 +247,16 @@ export function createRemoteVoiceprint({ store, onChange = () => {}, ...opts }) 
     vp.reset();
     try { store.clear(); } catch { /* 本來就沒有 */ }
   };
+  // 先確認是你才擋：gating 是這一場現在擋不擋，rejectedRun 是擋著時連續被擋的長句數，restorePending 是有擋掉的句子要補回
+  const minSeconds = opts.minSeconds ?? VOICEPRINT_MIN_SECONDS;
+  let gating = !confirmFirst, rejectedRun = 0, restorePending = false;
+  const config = () => (gating ? vp.gate() : null);
   return {
     enrolled: () => vp.enrolled(),
     // 重錄：刪掉存的聲紋，從接下來講的話重新錄（正在轉寫的話，呼叫端再叫 updateVoiceprint() 把新的擋法送給後端）
     reset: clear,
     transcription: {
-      config: () => vp.gate(),
+      config,
       // 後端用的模型跟存檔的不一樣：存的聲紋比不了，重錄。回傳 true＝擋法變了，核心再送一次設定
       onReady(info) {
         if (!info?.model || info.model === REMOTE_VOICEPRINT_MODEL || !vp.enrolled()) return false;
@@ -254,26 +266,44 @@ export function createRemoteVoiceprint({ store, onChange = () => {}, ...opts }) 
       // 一句的結果（後端放行或擋掉都會來）：有聲紋就記進樣本／最近的聲音／這一場的分數。回傳 true＝擋法變了（剛錄好、參考聲紋換新、這一場的門檻動了）
       onTurn(event) {
         const pass = event.pass !== false;
+        // 先確認是你才擋：不擋的時候還有被擋掉的（不擋之前就送出去的句子），一樣補回
+        if (confirmFirst && !gating && !pass) restorePending = true;
         if (!event.embedding?.length) {
           onChange({ enrolled: vp.enrolled(), pass, verdict: pass ? 'short' : 'other', score: event.score ?? null });
           return false;
         }
         const wasEnrolled = vp.enrolled();
         const before = vp.gate();
+        const configBefore = config();
         const sessionBefore = vp.state().session;
         const r = vp.judge(normalize(event.embedding), event.seconds ?? 0);
-        const changed = gateChanged(before, vp.gate());
-        if (!wasEnrolled || changed || vp.state().session !== sessionBefore) save();
+        if (confirmFirst && (event.seconds ?? 0) >= minSeconds && vp.enrolled()) {
+          if (r.verdict === 'mine') {
+            gating = true;
+            rejectedRun = 0;
+          } else if (gating && !pass && (rejectedRun += 1) >= VOICEPRINT_FALLBACK_TURNS) {
+            gating = false;
+            rejectedRun = 0;
+            restorePending = true;
+          }
+        }
+        if (!wasEnrolled || gateChanged(before, vp.gate()) || vp.state().session !== sessionBefore) save();
         onChange({ enrolled: vp.enrolled(), pass, verdict: pass ? r.verdict : 'other', score: event.score ?? r.score });
-        return changed;
+        return gateChanged(configBefore, config());
       },
       // 「這是我的話」：後端擋掉的那句（它的 voiceprint.turn）使用者說是他講的，記成你的聲音（createVoiceprint().confirm）。回傳 true＝擋法變了
       onClaim(event) {
         if (!event?.embedding?.length) return false;
-        const before = vp.gate();
+        const before = config();
         vp.confirm(normalize(event.embedding), event.seconds ?? 0, event.score ?? null);
         save();
-        return gateChanged(before, vp.gate());
+        return gateChanged(before, config());
+      },
+      // 先確認是你才擋：剛改成不擋、擋掉的句子要補回時回 true 一次（核心補回那些句子，不記成你的聲音）
+      takeRestore() {
+        const restore = restorePending;
+        restorePending = false;
+        return restore;
       },
     },
   };

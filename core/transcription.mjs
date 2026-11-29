@@ -12,6 +12,7 @@
 //   - 「這是我的話」（claim）：後端擋掉的那句，聲音先留在這裡（最多 MAX_HELD 句）。使用者說是他講的，就另開一條連線只轉這句
 //     （transcribeClip，不送聲紋設定，後端不擋），字照講的順序放回去（onItem 帶 claimed）；聲紋那邊記成你的（voiceprint.onClaim），
 //     擋法變了再送一次設定。不像你的話平常照樣不轉寫，按了才轉。
+//     先確認是你才擋（core/voiceprint.mjs 的 confirmFirst）改成不擋時，擋掉的句子由這裡自己補回（不記成你的聲音）。
 // 只用 WebSocket、setTimeout、btoa、crypto.randomUUID：瀏覽器和 Node 都有，不用 node: 模組。
 
 import { TurnSplitter } from './turns.mjs';
@@ -332,6 +333,8 @@ export function createTranscriber({
           }
           settleTurn(turn.sequence, false);
         }
+        // 先確認是你才擋：剛改成不擋，擋掉的句子補回來
+        if (voiceprint?.takeRestore?.()) restoreHeld();
         maybeResolveFinish();
       }
       return;
@@ -481,6 +484,50 @@ export function createTranscriber({
 
   const nothingPending = () => !pendingBytes && !outgoing.length && !pendingTurns.size && !commitsWaitingForIds.length && !waitingForFinal.size;
 
+  // 「這是我的話」：擋掉的那句另開一條連線轉，字照講的順序放回去（onItem 帶 claimed）；聲紋那邊記成你的，擋法變了就送新的給後端。
+  // 回傳這句的字（轉出來是空的回 ''）；連不上、逾時丟錯，那句留著可以再按。沒有這句（已經補回、作廢、太舊被丟掉）回 null
+  const claimTurn = async (sequence, { learn = true } = {}) => {
+    const turn = held.get(sequence);
+    if (!turn || turn.claiming || closedByClient) return null;
+    turn.claiming = true;
+    claimsInFlight += 1;
+    reportHeld();
+    // 再按一次（上次沒轉成）不重記聲紋；核心自己補回的（learn: false）不記
+    if (learn && !turn.learned) {
+      turn.learned = true;
+      if (voiceprintOn() && voiceprint?.onClaim?.(turn.event)) sendVoiceprintConfig();
+    }
+    const entry = { turn, text: '', done: false };
+    const slot = claimQueue.findIndex((other) => other.turn.sequence > sequence);
+    if (slot < 0) claimQueue.push(entry);
+    else claimQueue.splice(slot, 0, entry);
+    try {
+      const text = (await transcribeClip({ connect, audio: turn.audio, log, signal: claimAbort.signal })).trim();
+      held.delete(sequence);
+      entry.text = text;
+      note(`voiceprint claimed turn ${sequence} chars=${text.length}`);
+      return text;
+    } catch (error) {
+      turn.claiming = false;
+      note(`voiceprint claim failed turn ${sequence}: ${error?.message ?? error}`);
+      throw error;
+    } finally {
+      // 失敗的那句不擋後面的；關掉之後不再交字
+      entry.done = true;
+      if (!closedByClient) releaseClaims();
+      claimsInFlight -= 1;
+      reportHeld();
+      maybeResolveFinish();
+    }
+  };
+
+  // 先確認是你才擋（core/voiceprint.mjs 的 confirmFirst）改成不擋時：擋掉的句子都補回來，不記成你的聲音；補不回來的那句留著，可以再按
+  const restoreHeld = () => {
+    for (const turn of [...held.values()]) {
+      if (!turn.claiming) claimTurn(turn.sequence, { learn: false }).catch(() => {});
+    }
+  };
+
   if (!lazy) open();
 
   return {
@@ -519,40 +566,7 @@ export function createTranscriber({
     },
     // 「這是我的話」：擋掉的那句另開一條連線轉，字照講的順序放回去（onItem 帶 claimed）；聲紋那邊記成你的，擋法變了就送新的給後端。
     // 回傳這句的字（轉出來是空的回 ''）；連不上、逾時丟錯，那句留著可以再按。沒有這句（已經補回、作廢、太舊被丟掉）回 null
-    async claim(sequence) {
-      const turn = held.get(sequence);
-      if (!turn || turn.claiming || closedByClient) return null;
-      turn.claiming = true;
-      claimsInFlight += 1;
-      reportHeld();
-      // 再按一次（上次沒轉成）不重記聲紋
-      if (!turn.learned) {
-        turn.learned = true;
-        if (voiceprintOn() && voiceprint?.onClaim?.(turn.event)) sendVoiceprintConfig();
-      }
-      const entry = { turn, text: '', done: false };
-      const slot = claimQueue.findIndex((other) => other.turn.sequence > sequence);
-      if (slot < 0) claimQueue.push(entry);
-      else claimQueue.splice(slot, 0, entry);
-      try {
-        const text = (await transcribeClip({ connect, audio: turn.audio, log, signal: claimAbort.signal })).trim();
-        held.delete(sequence);
-        entry.text = text;
-        note(`voiceprint claimed turn ${sequence} chars=${text.length}`);
-        return text;
-      } catch (error) {
-        turn.claiming = false;
-        note(`voiceprint claim failed turn ${sequence}: ${error?.message ?? error}`);
-        throw error;
-      } finally {
-        // 失敗的那句不擋後面的；關掉之後不再交字
-        entry.done = true;
-        if (!closedByClient) releaseClaims();
-        claimsInFlight -= 1;
-        reportHeld();
-        maybeResolveFinish();
-      }
-    },
+    claim: (sequence) => claimTurn(sequence),
     // 送出去、還在等字的句子數
     pending: () => pendingTurns.size,
     lastSequence: () => turnSequence,

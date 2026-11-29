@@ -505,6 +505,74 @@ test('這是我的話：作廢的句子（提早送、又開口）不留；關�
   assert.equal(clip.readyState, 3, '補回那條也關了');
 });
 
+test('先確認是你才擋（confirmFirst）：剛開始不擋，長句判出是你才擋；擋著連續 3 句長句被擋就先不擋、擋掉的要補回，之後又判出是你再擋', () => {
+  const me = [1, 0, 0, 0, 0, 0, 0, 0];
+  const other = [0, 1, 0, 0, 0, 0, 0, 0];
+  const store = { load: () => ({ model: core.REMOTE_VOICEPRINT_MODEL, at: 0, enrolled: [me, me, me], recent: [], pending: [] }), save: () => {}, clear: () => {} };
+  const { transcription: t } = core.createRemoteVoiceprint({ store, confirmFirst: true });
+  const turn = (pass, embedding, seconds = 3) => t.onTurn({ type: 'voiceprint.turn', commit_event_id: 'c', pass, score: null, seconds, embedding });
+  assert.equal(t.config(), null, '剛開始不擋');
+  assert.equal(turn(true, other), false, '旁人的長句（沒擋所以放行）不會開始擋');
+  turn(true, me, 0.8);
+  assert.equal(t.config(), null, '短句判出是你不算');
+  assert.equal(turn(true, me), true, '長句判出是你：開始擋，擋法要再送');
+  assert.ok(t.config()?.reference);
+  turn(false, other);
+  turn(false, other);
+  turn(true, me);
+  turn(false, other);
+  turn(false, other);
+  assert.ok(t.config(), '中間有一句判出是你：重新算，連續 2 句照擋');
+  assert.equal(t.takeRestore(), false);
+  assert.equal(turn(false, other), true, '連續第 3 句長句被擋：先不擋，擋法要再送');
+  assert.equal(t.config(), null);
+  assert.equal(t.takeRestore(), true, '擋掉的要補回');
+  assert.equal(t.takeRestore(), false, '只回一次');
+  turn(false, other, 1);
+  assert.equal(t.takeRestore(), true, '改成不擋之前送出去、回來才被擋的：一樣補回');
+  assert.equal(turn(true, me), true, '又有長句判出是你：再擋');
+  assert.ok(t.config());
+
+  const { transcription: plain } = core.createRemoteVoiceprint({ store });
+  assert.ok(plain.config(), '沒開 confirmFirst：一開始就擋');
+  for (let n = 0; n < core.VOICEPRINT_FALLBACK_TURNS + 1; n += 1) plain.onTurn({ type: 'voiceprint.turn', commit_event_id: 'c', pass: false, score: 0, seconds: 3, embedding: other });
+  assert.ok(plain.config(), '連續被擋照樣擋');
+  assert.equal(plain.takeRestore(), false);
+});
+
+test('先確認是你才擋：改成不擋時，核心把擋掉的句子另開連線補回來、照講的順序放回去，不記成你的聲音', async () => {
+  let restore = false;
+  const claimed = [];
+  const items = [];
+  const voiceprint = { config: () => GATE, onTurn: () => false, onClaim: (event) => { claimed.push(event); return false; }, takeRestore: () => { const r = restore; restore = false; return r; } };
+  const { session, errors, say } = startSpeech(voiceprint, { onItem: (item) => items.push(item) });
+  await tick();
+  const main = FakeSocket.all[0];
+  main.open();
+  main.emit({ type: 'voiceprint.ready', model: core.REMOTE_VOICEPRINT_MODEL });
+  const reject = (index) => {
+    const commit = main.of('input_audio_buffer.commit')[index];
+    main.emit({ type: 'voiceprint.turn', commit_event_id: commit.event_id, pass: false, score: 0.1, seconds: 2, embedding: [0, 1] });
+  };
+  say(2); await tick(300); reject(0);
+  say(2); await tick(300);
+  restore = true;
+  reject(1);
+  await tick();
+  assert.equal(FakeSocket.all.length, 3, '兩句各開一條補回的連線');
+  assert.equal(claimed.length, 0, '核心自己補回的不記成你的聲音');
+  const [first, second] = FakeSocket.all.slice(1);
+  for (const [clip, text] of [[second, '第二句'], [first, '第一句']]) {
+    clip.open();
+    clip.emit({ type: 'input_audio_buffer.committed', item_id: text });
+    clip.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: text, transcript: text });
+  }
+  assert.equal(await session.finish(), '第一句第二句', '照講的順序放回去');
+  assert.deepEqual(items.filter((item) => item.claimed).map((item) => item.text), ['第一句', '第二句']);
+  assert.deepEqual(errors, []);
+  session.close();
+});
+
 test('這是我的話（confirm）：分數連打底都不到＝聲紋學錯了，從按的這幾句重學；有到打底只是被這一場的門檻擋掉，就加進最近的聲音、這一場門檻降回那句以下（不低於打底）', () => {
   let t = 0;
   const voice = voices(23);
