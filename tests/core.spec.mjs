@@ -46,6 +46,12 @@ test('整理規則：只刪贅字和結巴，髒話、刻意重複、招呼和�
   assert.doesNotMatch(system, /聽不出意思的片段/);
 });
 
+test('整理規則：照原稿的語言輸出（韓文、越南文、日文都算），畫面、輸入框、規則本身的語言不算', () => {
+  const { system } = core.buildPrompt({ transcript: 'x' });
+  assert.match(system, /<transcript> 講什麼語言就輸出什麼語言（中文、英文、日文、韓文、越南文……都一樣）/);
+  assert.match(system, /<screen> 跟這份規則用的是什麼語言都不算，不跟著換/);
+});
+
 test('截圖認字：照閱讀順序排（上緣差不到半個字高算同一行）、同一行空白接、行跟行換行、太長留最後面', () => {
   const items = [
     { text: '送出', x: 300, y: 402, w: 40, h: 20 },

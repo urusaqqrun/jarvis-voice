@@ -34,6 +34,13 @@ const COMMANDS = [
   ['幫我傳給 BU 說你好。', 'command', { goal: /BU/, message: /你好/ }],
   ['明天四點開會記得帶筆電。', 'insert', { text: /開會/ }],
 ];
+// 原稿是韓文、越南文、日文，畫面上的字是中文：照原稿的語言整理，不翻成中文
+const FOREIGN = [
+  ['여기 캘린더에서 게시 시간을 끌어서 바꿀 수 있게 해주세요.', /[가-힣]/],
+  ['Ở đây cho tôi kéo để đổi giờ đăng trên lịch nhé.', /đổi giờ đăng|giờ đăng/i],
+  ['ここのカレンダーで投稿時間をドラッグで変えられるようにしてください。', /[ぁ-ん]/],
+];
+const chineseScreen = { app: 'CubeLV', window: 'CubeLV', screen: '社群發文 行事曆 預計發佈 0 篇 草稿 已排程', field: { known: true, editable: true, role: 'textbox' } };
 const browser = { app: 'Google Chrome', bundle: 'com.google.Chrome', window: 'Threads', url: 'https://www.threads.com/', field: { known: true, editable: false } };
 const context = { app: 'Claude', bundle: 'com.anthropic.claudefordesktop', window: 'Claude', field: { role: 'AXTextArea', editable: true, known: true, before: '', after: '' } };
 
@@ -68,6 +75,16 @@ for (const provider of ['deepseek', 'openai', 'claude']) {
         const r = await editSegment({ provider, apiKey, timeoutMs: 15000, transcript, context: browser, commands: true });
         assert.equal(r.mode, mode, `${transcript} → ${r.mode}`);
         for (const [field, re] of Object.entries(expect)) assert.match(r[field] ?? '', re, `${transcript} → ${field}=${r[field]}`);
+      }
+    }
+  });
+
+  test(`真模型 ${provider}：韓文、越南文、日文原稿在中文畫面上照原稿的語言整理，不翻成中文`, { skip, timeout: 180_000 }, async () => {
+    for (const [transcript, expect] of FOREIGN) {
+      for (let i = 0; i < ROUNDS; i += 1) {
+        const r = await editSegment({ provider, apiKey, timeoutMs: 15000, transcript, context: chineseScreen });
+        assert.match(r.text, expect, `${transcript} → ${r.text}`);
+        assert.doesNotMatch(r.text, /行事曆|日曆|發佈|拖曳/, `${transcript} → ${r.text}`);
       }
     }
   });
