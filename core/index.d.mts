@@ -262,6 +262,9 @@ export function changedWords(raw: string, text: string): boolean;
 export function revertPolish(current: string, revert: PolishRevert, readBack?: string): string | null;
 export function applyPolish(base: string, raw: string, outcome: PolishOutcome, action: 'send' | 'insert'): DictationWrite;
 export const POLISH_TIMEOUT_MS: number;
+export const POLISH_TIMEOUT_MAX_MS: number;
+/** 整理這段原稿最多等多久：200 字以內 POLISH_TIMEOUT_MS，再長每字多 20 ms，最多 POLISH_TIMEOUT_MAX_MS。 */
+export function polishTimeoutMs(transcript: string): number;
 export function isSpeech(text: string): boolean;
 export function onlyFiller(text: string): boolean;
 

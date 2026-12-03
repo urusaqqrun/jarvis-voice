@@ -6,13 +6,24 @@ import { editSegment } from './editor.mjs';
 import { isSpeech } from './text.mjs';
 
 export const POLISH_TIMEOUT_MS = 6000;
+export const POLISH_TIMEOUT_MAX_MS = 30000;
+// 原稿 200 字以內等 POLISH_TIMEOUT_MS；再長模型要寫的字跟著變多，每多一個字多等 20 ms，最多 POLISH_TIMEOUT_MAX_MS
+const POLISH_TIMEOUT_FREE_CHARS = 200;
+const POLISH_TIMEOUT_PER_CHAR_MS = 20;
+
+// polishTimeoutMs —— 整理這段原稿最多等多久（停下後整段一起整理，講得久的那段比講話中的一小段長很多）。
+export function polishTimeoutMs(transcript) {
+  const extra = Math.max(0, String(transcript ?? '').length - POLISH_TIMEOUT_FREE_CHARS) * POLISH_TIMEOUT_PER_CHAR_MS;
+  return Math.min(POLISH_TIMEOUT_MAX_MS, POLISH_TIMEOUT_MS + extra);
+}
 
 // polishTranscript —— 整理一段原稿。不會丟錯：
 //   { kind: 'polished', text }：整理好的字（只有新講的這段，不含輸入框原本的字）
 //   { kind: 'empty' }：整段只有語氣詞（嗯、呃、um 這類），不寫
 //   { kind: 'raw', reason }：照原稿寫；reason 是 unsupported（不像人話、模型回了這裡不處理的 mode）、timeout、failed
 // complete({ system, user, schema, signal })：打模型，逾時會 abort signal。只開 insert／replace_selection（不開指令模式）。
-export async function polishTranscript({ transcript, complete, context = {}, vocabulary, timeoutMs = POLISH_TIMEOUT_MS, log }) {
+// timeoutMs 不給就照原稿長度（polishTimeoutMs）。
+export async function polishTranscript({ transcript, complete, context = {}, vocabulary, timeoutMs = polishTimeoutMs(transcript), log }) {
   if (!isSpeech(transcript)) return { kind: 'raw', reason: 'unsupported' };
   const controller = new AbortController();
   let timer;

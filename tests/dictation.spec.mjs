@@ -42,6 +42,27 @@ test('AI 整理：逾時就放棄、abort 請求，照原稿', async () => {
   assert.equal(signal.aborted, true);
 });
 
+test('AI 整理最多等多久照原稿長度：200 字以內 6 秒，再長每字多 20 ms，最多 30 秒', () => {
+  assert.equal(core.polishTimeoutMs('好'), core.POLISH_TIMEOUT_MS);
+  assert.equal(core.polishTimeoutMs('字'.repeat(200)), 6000);
+  assert.equal(core.polishTimeoutMs('字'.repeat(700)), 16000);
+  assert.equal(core.polishTimeoutMs('字'.repeat(5000)), core.POLISH_TIMEOUT_MAX_MS);
+});
+
+test('AI 整理：沒給 timeoutMs 就照原稿長度等，長的那段過了 6 秒還沒回也不放棄', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const long = '這個按鈕太小了'.repeat(100);
+  let answer = null;
+  const pending = core.polishTranscript({ transcript: long, complete: () => new Promise((resolve) => { answer = resolve; }) });
+  t.mock.timers.tick(core.POLISH_TIMEOUT_MS + 1);
+  answer(JSON.stringify({ mode: 'insert', text: '這個按鈕太小了。', goal: '', app: '', message: '' }));
+  assert.deepEqual(await pending, { kind: 'polished', text: '這個按鈕太小了。' });
+
+  const slow = core.polishTranscript({ transcript: long, complete: () => new Promise(() => {}) });
+  t.mock.timers.tick(core.polishTimeoutMs(long) + 1);
+  assert.deepEqual(await slow, { kind: 'raw', reason: 'timeout' });
+});
+
 test('AI 整理：整段只有語氣詞才回 empty；把真的話整理成空的照原稿', async () => {
   assert.deepEqual(await core.polishTranscript({ transcript: '嗯，呃', complete: answer({ mode: 'insert', text: '' }) }), { kind: 'empty' });
   assert.deepEqual(await core.polishTranscript({ transcript: '哈囉', complete: answer({ mode: 'insert', text: '' }) }), { kind: 'polished', text: '哈囉' });
