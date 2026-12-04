@@ -81,6 +81,8 @@ export interface CreatedAgentScreen extends AgentScreen {
   describe(call: AgentCall): string | null;
   /** 上一次 snapshot 這個編號對到的東西 */
   targetOf(ref: string): unknown;
+  /** ref 對不到東西時的結果；stableRefs 時說出它原本的名字 */
+  missing(ref: string): AgentStepResult;
 }
 export function createAgentScreen<T = unknown>(input: {
   tools: AgentTool[];
@@ -92,12 +94,15 @@ export function createAgentScreen<T = unknown>(input: {
   maxRefs?: number;
   maxChars?: number;
   maxTextLines?: number;
+  /** 編號整段固定：同一個東西、同一個名字一直同一個編號，新出現的往上加；舊編號不在畫面上回「找不到」並說出原本的名字 */
+  stableRefs?: boolean;
 }): CreatedAgentScreen;
-export function writeTree(nodes: AgentNode[], opts?: { header?: string | string[]; maxRefs?: number; maxChars?: number; maxTextLines?: number }):
+export function writeTree(nodes: AgentNode[], opts?: { header?: string | string[]; maxRefs?: number; maxChars?: number; maxTextLines?: number;
+  refFor?: (target: unknown, label: string) => string }):
   { text: string; labels: Record<string, string>; refs: Map<string, unknown> };
 export function describeCall(call: AgentCall, labels?: Record<string, string>): string;
 export function keyName(key: unknown): string;
-export function missingRef(ref: string): AgentStepResult;
+export function missingRef(ref: string, label?: string): AgentStepResult;
 
 export function rankTargets(input: { candidates: ScreenElement[]; window?: Frame; remembered?: { role: string; label?: string } | null }):
   { choice: ScreenElement | null; reason: string; sure: boolean; list: ScreenElement[] };

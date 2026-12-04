@@ -200,6 +200,58 @@ test('畫面接頭：run 先給 App 自己的工具；ref 對不到先擋；不�
   assert.equal(core.keyName('cmd+l'), 'cmd+l');
 });
 
+test('畫面接頭固定編號（stableRefs）：同一個東西整段同一個編號，新的往上加，名字換了換新編號；舊編號不在畫面上說出原本的名字', async () => {
+  const save = { id: 'save' };
+  const cancel = { id: 'cancel' };
+  const del = { id: 'del' };
+  let nodes = [{ depth: 0, kind: 'control', role: '按鈕', name: '儲存', target: save }];
+  const acts = [];
+  const screen = core.createAgentScreen({
+    tools: core.standardTools(['click', 'fill']),
+    read: () => nodes,
+    act: (call, target) => { acts.push(target.id); return { ok: true }; },
+    stableRefs: true,
+  });
+  assert.match((await screen.snapshot()).text, /^\[e1\] 按鈕「儲存」$/);
+  // 前面多了一個：舊的不跟著重排
+  nodes = [{ depth: 0, kind: 'control', role: '按鈕', name: '取消', target: cancel }, ...nodes];
+  const view = await screen.snapshot();
+  assert.equal(view.text, '[e2] 按鈕「取消」\n[e1] 按鈕「儲存」');
+  assert.deepEqual(view.labels, { e2: '按鈕「取消」', e1: '按鈕「儲存」' });
+  assert.deepEqual(await screen.run({ tool: 'click', args: { ref: 'e1' }, why: '' }), { ok: true });
+  assert.deepEqual(acts, ['save']);
+  assert.equal(screen.describe({ tool: 'click', args: { ref: 'e2' }, why: '' }), '「取消」');
+  // 對話框關了：「儲存」「取消」不見，換成「刪除」；舊的 e1 不會變成「刪除」
+  nodes = [{ depth: 0, kind: 'control', role: '按鈕', name: '刪除', target: del }];
+  assert.equal((await screen.snapshot()).text, '[e3] 按鈕「刪除」');
+  const gone = await screen.run({ tool: 'click', args: { ref: 'e1' }, why: '' });
+  assert.equal(gone.ok, false);
+  assert.match(gone.note, /^找不到 e1（按鈕「儲存」），它已經不在畫面上了/);
+  assert.deepEqual(acts, ['save']);
+  assert.match(screen.missing('e2').note, /找不到 e2（按鈕「取消」）/);
+  assert.match((await screen.run({ tool: 'click', args: { ref: 'e99' }, why: '' })).note, /^找不到 e99，畫面可能換了$/);
+  // 同一個東西換了名字：當成新的東西
+  nodes = [{ depth: 0, kind: 'control', role: '按鈕', name: '完成', target: del }];
+  assert.equal((await screen.snapshot()).text, '[e4] 按鈕「完成」');
+  assert.match((await screen.run({ tool: 'click', args: { ref: 'e3' }, why: '' })).note, /找不到 e3（按鈕「刪除」）/);
+  // 值、狀態換了不算換名字
+  nodes = [{ depth: 0, kind: 'control', role: '輸入框', name: '代號', value: '', target: save }];
+  assert.match((await screen.snapshot()).text, /^\[e5\] 輸入框「代號」$/);
+  nodes = [{ depth: 0, kind: 'control', role: '輸入框', name: '代號', value: '2330', states: ['游標在這'], target: save }];
+  assert.match((await screen.snapshot()).text, /^\[e5\] 輸入框「代號」，裡面是「2330」（游標在這）$/);
+});
+
+test('畫面接頭沒開 stableRefs：每次 snapshot 從 e1 重排，對不到的編號照舊只說畫面可能換了', async () => {
+  let nodes = [{ depth: 0, kind: 'control', role: '按鈕', name: '儲存', target: 'save' }];
+  const screen = core.createAgentScreen({ tools: core.standardTools(['click']), read: () => nodes, act: () => ({ ok: true }) });
+  await screen.snapshot();
+  nodes = [{ depth: 0, kind: 'control', role: '按鈕', name: '取消', target: 'cancel' }, ...nodes];
+  assert.equal((await screen.snapshot()).text, '[e1] 按鈕「取消」\n[e2] 按鈕「儲存」');
+  assert.equal(screen.targetOf('e1'), 'cancel');
+  assert.deepEqual(screen.missing('e9'), { ok: false, note: '找不到 e9，畫面可能換了' });
+  assert.deepEqual(core.missingRef('e9'), { ok: false, note: '找不到 e9，畫面可能換了' });
+});
+
 test('畫面接頭接上 runAgent：AI 每一步看到核心寫的結構樹，照編號做到完成', async () => {
   let page = 'home';
   const screen = core.createAgentScreen({
