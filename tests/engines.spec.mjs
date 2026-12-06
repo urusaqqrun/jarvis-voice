@@ -30,11 +30,16 @@ test('簡體轉台灣正體、固定替換、平行沙盒已轉好的不再轉',
   assert.equal(finishText('  原樣  ', { output: 'original' }), '原樣');
 });
 
-test('雜音轉出的純標點不貼；英文句尾補空白', () => {
+test('雜音轉出的純標點不貼；英文、韓文這類用空白隔開的字句尾補空白，中文、日文不補', () => {
   assert.equal(isSpeech('。，'), false);
   assert.equal(isSpeech('好'), true);
   assert.equal(withSpacing('run the build.'), 'run the build. ');
+  assert.equal(withSpacing('run the build'), 'run the build ');
+  assert.equal(withSpacing('안녕하세요'), '안녕하세요 ');
+  assert.equal(withSpacing('Tôi muốn hỏi về'), 'Tôi muốn hỏi về ');
   assert.equal(withSpacing('跑完了。'), '跑完了。');
+  assert.equal(withSpacing('跑完了'), '跑完了');
+  assert.equal(withSpacing('コーヒー'), 'コーヒー');
 });
 
 test('設定檔：沒寫的照預設，engine 寫錯退回本機並說明', () => {

@@ -261,7 +261,7 @@ export function polishTranscript(input: { transcript: string; complete: Complete
 /** 換回原文要的東西：錄音前輸入框的字、原稿、整理後的字（空字串＝只有語氣詞、沒寫）、寫進去的整段。 */
 export interface PolishRevert { base: string; raw: string; text: string; written: string }
 export interface DictationWrite { input: string; send: boolean; revert: PolishRevert | null; review: boolean; notice: '' | 'voicePolishFailed' }
-export function mergeTranscript(base: string, transcript: string): string;
+/** 新講的字（原稿或整理後的字）接在原本的字後面：中文、日文直接接，英文、數字、韓文這類用空白隔開的字交界空一格。 */
 export function joinPolished(base: string, text: string): string;
 export function changedWords(raw: string, text: string): boolean;
 export function revertPolish(current: string, revert: PolishRevert, readBack?: string): string | null;

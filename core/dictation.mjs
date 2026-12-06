@@ -3,7 +3,7 @@
 // 併進輸入框原本的字、決定要不要送出、留不留「換回原文」。
 
 import { editSegment } from './editor.mjs';
-import { isSpeech } from './text.mjs';
+import { isSpacedChar, isSpeech, spaceAfter } from './text.mjs';
 
 export const POLISH_TIMEOUT_MS = 6000;
 export const POLISH_TIMEOUT_MAX_MS = 30000;
@@ -53,14 +53,9 @@ export async function polishTranscript({ transcript, complete, context = {}, voc
   }
 }
 
-// mergeTranscript —— 原稿接在輸入框原本的字後面（中間空一格）。照原稿寫時用它。
-export function mergeTranscript(base, transcript) {
-  if (!transcript) return base;
-  return base ? `${base} ${transcript}` : transcript;
-}
-
-// joinPolished —— 整理後的字接在原本的字後面：AI 已經看過 <before>，中文接中文直接接；
-// 英文、數字與中文交界、或 AI 自己要空白時空一格；原本的字結尾已經有空白、換行就不再補。
+// joinPolished —— 新講的字接在原本的字後面：原稿、整理後的字接到輸入框原本的字，一句句、一段段接起來，都用這一套。
+// 中文、日文接中文、日文直接接，中日文標點後面直接接；英文、數字、韓文這類用空白隔開的字跟別的字交界空一格，
+// AI 自己要空白（整理後的字開頭有空白）也空；原本的字結尾已經有空白、換行就不再補。
 export function joinPolished(base, text) {
   const body = String(text ?? '').trim();
   if (!base) return body;
@@ -68,8 +63,8 @@ export function joinPolished(base, text) {
   if (/\s$/.test(base)) return base + body;
   const last = base.slice(-1);
   const space = /^[ \t]/.test(text)
-    || /[A-Za-z0-9.,!?;:)]/.test(last)
-    || (/^[A-Za-z0-9]/.test(body) && !/[　-〿＀-￯]/.test(last));
+    || spaceAfter(last)
+    || (isSpacedChar(body[0]) && !/[　-〿＀-￯]/.test(last));
   return base + (space ? ' ' : '') + body;
 }
 
@@ -85,8 +80,8 @@ export function changedWords(raw, text) {
 // revertPolish —— 「換回原文」之後輸入框該是什麼；找不到整理後的那段（已經被改掉）回 null。
 // readBack：寫進去之後輸入框讀回來的值（輸入框可能把空白、換行正規化），跟 written 一樣算「還沒動過」。
 export function revertPolish(current, revert, readBack) {
-  if (current === revert.written || (readBack !== undefined && current === readBack)) return mergeTranscript(revert.base, revert.raw);
-  if (!revert.text) return mergeTranscript(current, revert.raw);
+  if (current === revert.written || (readBack !== undefined && current === readBack)) return joinPolished(revert.base, revert.raw);
+  if (!revert.text) return joinPolished(current, revert.raw);
   const at = current.lastIndexOf(revert.text);
   if (at < 0) return null;
   return current.slice(0, at) + revert.raw + current.slice(at + revert.text.length);
@@ -99,7 +94,7 @@ export function revertPolish(current, revert, readBack) {
 //   raw：照原稿（跟沒有 AI 整理時一樣）；失敗、逾時另外提示一句。
 export function applyPolish(base, raw, outcome, action) {
   if (outcome.kind === 'raw') {
-    return { input: mergeTranscript(base, raw), send: action === 'send', revert: null, review: false, notice: outcome.reason === 'unsupported' ? '' : 'voicePolishFailed' };
+    return { input: joinPolished(base, raw), send: action === 'send', revert: null, review: false, notice: outcome.reason === 'unsupported' ? '' : 'voicePolishFailed' };
   }
   if (outcome.kind === 'empty') {
     return { input: base, send: false, revert: { base, raw, text: '', written: base }, review: true, notice: '' };

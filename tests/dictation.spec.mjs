@@ -78,17 +78,17 @@ test('寫回：整理後的字接在原本的字後面，插入時留換回原�
 
 test('寫回：只有語氣詞不寫也不送、可以換回；整理失敗照原稿並提示', () => {
   assert.deepEqual(core.applyPolish('先打的字', '嗯', { kind: 'empty' }, 'send'), { input: '先打的字', send: false, revert: { base: '先打的字', raw: '嗯', text: '', written: '先打的字' }, review: true, notice: '' });
-  assert.deepEqual(core.applyPolish('先打的字', '原稿', { kind: 'raw', reason: 'timeout' }, 'send'), { input: '先打的字 原稿', send: true, revert: null, review: false, notice: 'voicePolishFailed' });
+  assert.deepEqual(core.applyPolish('先打的字', '原稿', { kind: 'raw', reason: 'timeout' }, 'send'), { input: '先打的字原稿', send: true, revert: null, review: false, notice: 'voicePolishFailed' });
   assert.equal(core.applyPolish('', '原稿', { kind: 'raw', reason: 'unsupported' }, 'insert').notice, '');
 });
 
 test('換回原文：還沒動過整段換回；後來又打了字只換整理過的那段；找不到就放棄；AI 沒寫的補回去', () => {
   const revert = { base: '請看', raw: '嗯這個按鈕', text: '這個按鈕。', written: '請看這個按鈕。' };
-  assert.equal(core.revertPolish('請看這個按鈕。', revert), '請看 嗯這個按鈕');
-  assert.equal(core.revertPolish('請看 這個按鈕。', revert, '請看 這個按鈕。'), '請看 嗯這個按鈕');
+  assert.equal(core.revertPolish('請看這個按鈕。', revert), '請看嗯這個按鈕');
+  assert.equal(core.revertPolish('請看 這個按鈕。', revert, '請看 這個按鈕。'), '請看嗯這個按鈕');
   assert.equal(core.revertPolish('請看這個按鈕。還有標題', revert), '請看嗯這個按鈕還有標題');
   assert.equal(core.revertPolish('全部改掉了', revert), null);
-  assert.equal(core.revertPolish('先打的字', { base: '先打的字', raw: '其實有講話', text: '', written: '先打的字' }), '先打的字 其實有講話');
+  assert.equal(core.revertPolish('先打的字', { base: '先打的字', raw: '其實有講話', text: '', written: '先打的字' }), '先打的字其實有講話');
 });
 
 test('接字：中文接中文直接接，英文、數字與中文交界空一格，已經有空白不重複', () => {
@@ -101,8 +101,32 @@ test('接字：中文接中文直接接，英文、數字與中文交界空一�
   assert.equal(core.joinPolished('Hi ', 'there'), 'Hi there');
   assert.equal(core.joinPolished('第一行\n', '第二行'), '第一行\n第二行');
   assert.equal(core.joinPolished('另外', ' 這個'), '另外 這個');
-  assert.equal(core.mergeTranscript('先打的字', '原稿'), '先打的字 原稿');
-  assert.equal(core.mergeTranscript('', '原稿'), '原稿');
   assert.equal(core.changedWords('hello world', 'Hello, world.'), false);
   assert.equal(core.changedWords('鵝滿', '額滿'), true);
+});
+
+test('接字：原稿、整理後的字接在輸入框原本的字後面同一套；中文、日文、全形標點交界不空，英文、數字、韓文、越南文交界空一格', () => {
+  // 中文接中文：輸入框原本有中文，再錄一段接上去
+  assert.equal(core.joinPolished('還有幾點出發比較好？', '我想問一下那個豬肉湯飯，'), '還有幾點出發比較好？我想問一下那個豬肉湯飯，');
+  assert.equal(core.joinPolished('提醒大家', '明天下午三點開會'), '提醒大家明天下午三點開會');
+  // 中文接英文、英文接中文
+  assert.equal(core.joinPolished('我想用', 'React 寫'), '我想用 React 寫');
+  assert.equal(core.joinPolished('部署到 dev', '之後再說'), '部署到 dev 之後再說');
+  // 英文接英文
+  assert.equal(core.joinPolished('See you', 'tomorrow'), 'See you tomorrow');
+  assert.equal(core.joinPolished('Done.', 'Next one'), 'Done. Next one');
+  // 全形標點結尾
+  assert.equal(core.joinPolished('好。', '還有'), '好。還有');
+  assert.equal(core.joinPolished('他說「可以」', '然後呢'), '他說「可以」然後呢');
+  assert.equal(core.joinPolished('真的嗎？', 'OK'), '真的嗎？OK');
+  // 日文直接接；韓文、越南文用空白隔開字
+  assert.equal(core.joinPolished('コーヒー', '飲みたい'), 'コーヒー飲みたい');
+  assert.equal(core.joinPolished('안녕하세요', '감사합니다'), '안녕하세요 감사합니다');
+  assert.equal(core.joinPolished('Tôi muốn hỏi về', 'Đà Lạt'), 'Tôi muốn hỏi về Đà Lạt');
+  // 編號符號（①、Ⅲ）不算數字
+  assert.equal(core.joinPolished('第Ⅲ', '章'), '第Ⅲ章');
+  // 照原稿寫回也是這一套
+  assert.equal(core.applyPolish('還有幾點出發比較好？', '我想問一下', { kind: 'raw', reason: 'timeout' }, 'insert').input, '還有幾點出發比較好？我想問一下');
+  assert.equal(core.applyPolish('See you', 'tomorrow', { kind: 'raw', reason: 'failed' }, 'insert').input, 'See you tomorrow');
+  assert.equal(core.applyPolish('', '原稿', { kind: 'raw', reason: 'failed' }, 'insert').input, '原稿');
 });
