@@ -4,7 +4,8 @@
 //
 // 門檻跟著最近 3 秒的底噪走：手機麥克風安靜時會把增益拉高，底噪常常就在固定門檻上下（使用者實錄 RMS 0.011～0.035），
 // 一開錄就被當成在講話、整段不斷句，真的開口時那句被標成 0:00。開始一句要比底噪大 3 倍，講話中要比底噪大 2 倍才不算停。
-// 底噪＝這段時間第 10 百分位的音量；剛開錄還沒累積 1 秒時當作沒有底噪，只用固定門檻。
+// 底噪＝這段時間第 10 百分位的音量。聽過沒人講話時的聲音（還沒開口、沒到開口門檻的一批）就量得到；一開錄就一直有聲音、
+// 分不出是人聲還是環境時，聽滿 1 秒才把聽到的當底噪，之前當作沒有底噪，只用固定門檻。
 // 尖峰也算：短促的子音 RMS 不高、尖峰高，尖峰到門檻的 5 倍（沒有底噪時是 0.055）就算有人聲。
 // peakOverNoise（選項）：還沒開口時的尖峰門檻改成「底噪的這麼多倍」（不低於 0.055）。預設照上面（底噪 × 3 × 5＝15 倍）；
 // Mac 的內建麥克風在風扇聲裡底噪約 0.009，15 倍是 0.14，比人正常講話的尖峰（0.10～0.18）還高，整句聽不到，Mac 用 9 倍
@@ -32,7 +33,7 @@ export class AudioTurnDetector {
   activeStart = null;
   lastVoiceEnd = 0;
   lastVoiced = false; // 最近一批有沒有人聲（算「停了多久」用）
-  holdNoise = false; // 這句講話中不讓自己的聲音拉高底噪（開口時底噪已經量好才壓）
+  heardQuiet = false; // 聽過沒人講話時的聲音：底噪量得到了
   shortBlips = 0; // 有聲音但不到 180 ms、沒算成一句的次數（給呼叫端記 log，自己歸零）
   missLevel = 0; // 沒在講話時、沒算成人聲的那幾批裡最大的音量與尖峰（診斷門檻是不是太高，給呼叫端記 log，自己歸零）
   missPeak = 0;
@@ -73,12 +74,13 @@ export class AudioTurnDetector {
     const voiced = level >= threshold || peak >= peakThreshold;
     this.lastVoiced = voiced;
     // 講話中有人聲的那幾批不把底噪往上拉（最多記成底噪的 1.2 倍）：一直講、中間沒什麼停頓時，3 秒裡大多是自己的聲音，
-    // 照原本算底噪會被自己的聲音拉高到 2 倍以上（Mac 10/25 實錄 0.012 → 0.0205），門檻跟著漲，小聲一點的話整段收不到、被切成碎片。
-    // 講話中沒聲音的空檔、沒在講話時照原本記，環境變吵還是跟得上；講話中環境真的變吵，底噪也會每 3 秒最多漲 1.2 倍慢慢跟上。
-    // 剛開麥克風、底噪還沒量好就開始的那句不壓（照原本跟著環境走）：不然遠處小聲的人聲會一直算在這句裡（Mac 10/25 麥克風重開後拖成 8 秒）
-    this.recentLevels.push(this.activeStart !== null && this.holdNoise && voiced && noise > 0 ? Math.min(level, noise * NOISE_RISE_IN_TURN) : level);
+    // 不壓的話底噪會被自己的聲音拉到講話的音量，門檻跟著漲，小聲一點的話被當成停頓切掉，接著講的過不了開口門檻、整段沒送去轉寫。
+    // 底噪量得到就壓，每一句都一樣（開麥克風後馬上開口的那句也是）。講話中沒聲音的空檔、沒在講話時照實記，環境變吵還是跟得上；
+    // 講話中環境真的變吵，底噪也會每 3 秒最多漲 1.2 倍慢慢跟上。一開就一直有聲音、底噪還量不到時照實記，聽滿 1 秒的環境聲就是底噪
+    this.recentLevels.push(this.activeStart !== null && voiced && noise > 0 ? Math.min(level, noise * NOISE_RISE_IN_TURN) : level);
     if (this.recentLevels.length > NOISE_WINDOW) this.recentLevels.shift();
     if (!voiced && this.activeStart === null) {
+      this.heardQuiet = true;
       if (level > this.missLevel) this.missLevel = level;
       if (peak > this.missPeak) this.missPeak = peak;
     }
@@ -87,10 +89,7 @@ export class AudioTurnDetector {
       this.voicedMs += durationMs;
       this.silenceMs = 0;
       this.lastVoiceEnd = startMs + durationMs;
-      if (this.activeStart === null && this.voicedMs >= START_MS) {
-        this.activeStart = this.candidateStart;
-        this.holdNoise = noise > 0;
-      }
+      if (this.activeStart === null && this.voicedMs >= START_MS) this.activeStart = this.candidateStart;
       return null;
     }
     if (this.activeStart === null) {
@@ -119,8 +118,9 @@ export class AudioTurnDetector {
     return null;
   }
 
+  // 底噪量不到（還沒聽過沒人講話時的聲音、也還不到 1 秒）是 0，只用固定門檻
   noiseLevel() {
-    if (this.recentLevels.length < NOISE_WARMUP) return 0;
+    if (!this.heardQuiet && this.recentLevels.length < NOISE_WARMUP) return 0;
     const sorted = [...this.recentLevels].sort((a, b) => a - b);
     return sorted[Math.floor(sorted.length / 10)];
   }

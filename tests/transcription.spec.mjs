@@ -206,6 +206,27 @@ test('斷句：剛開麥克風、底噪還沒量好時就開始的那句，底�
   assert.ok(turn.endMs - turn.startMs < 3000, `${turn.endMs - turn.startMs} ms`);
 });
 
+test('斷句：開麥克風後安靜一下就開口、一直講：底噪已經量得到，自己的聲音不把底噪拉高，後面小聲一點的話還在同一句', () => {
+  // Mac 實錄，每 0.1 秒的 RMS × 10000：開麥克風 0.4 秒後開口、一直講到 6.7 秒，3.3 秒以後比前面小聲一點。
+  // 底噪被自己的聲音拉到 0.011 的話，講話中門檻變 0.022，3.8 秒就被切掉，後面 3 秒的話過不了開口門檻、整段沒送去轉寫
+  const RMS = [19, 3, 8, 15, 194, 158, 249, 265, 289, 258, 190, 155, 211, 96, 176, 113, 116, 257, 162, 53, 153, 290, 300, 238, 134, 165,
+    203, 187, 217, 217, 245, 209, 222, 141, 109, 221, 140, 235, 207, 187, 198, 193, 156, 90, 81, 152, 36, 214, 128, 128, 135, 183, 227,
+    185, 111, 146, 91, 152, 156, 62, 245, 283, 202, 125, 123, 206, 171, 59, 12, 11, 10, 7, 11, 10, 8, 8, 8, 7, 8, 8, 8, 8];
+  const level = (rms) => {
+    const b = new Int16Array(2400);
+    for (let i = 0; i < b.length; i += 1) b[i] = Math.round((i % 2 ? 1 : -1) * rms * 32767);
+    return b;
+  };
+  const d = new core.AudioTurnDetector({ peakOverNoise: 9 });
+  const turns = [];
+  RMS.forEach((v, n) => {
+    const turn = d.push(level(v / 10000), n * 100);
+    if (turn) turns.push(turn);
+  });
+  assert.deepEqual(turns, [{ startMs: 400, endMs: 6700 }]);
+  assert.ok(d.noiseLevel() < 0.002, `底噪 ${d.noiseLevel().toFixed(4)}`);
+});
+
 test('斷句：有聲音但還不到 180 ms 時是 starting（還不知道是開口還是雜音）', () => {
   const d = new core.AudioTurnDetector();
   d.push(new Int16Array(2400), 0);
