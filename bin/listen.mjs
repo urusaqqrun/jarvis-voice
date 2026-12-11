@@ -18,7 +18,7 @@
 //   - 字先進輸入框（規則在核心 core/draft.mjs）：講話中就把本機預覽認到的字打進游標所在的輸入框（speed.live），只往後加字不改前面的，
 //     AI 整理好再把那段一次換掉（預覽少一截或沒有預覽的句子，準的轉寫回來先寫，speed.draft）；想送就直接送，不用等。已經送出、自己改過、游標移走、換了 app 就不再改。
 //     游標不在輸入框、選取了字、開頭講「指令」時不先寫，照原本整理好才寫。
-//   - 游標旁的小框（app/ui.js）：寫聽到、還沒進輸入框的字（本機 SenseVoice 預覽）；字都已經打進框就只寫狀態（邊講邊打、整理中、已整理）。指令、出錯照舊。
+//   - 游標旁的小框（app/ui.js）：寫聽到、還沒進輸入框的字（本機 SenseVoice 預覽）；講話中字都已經打進框就不出小框，講完寫整理中、已整理。指令、出錯照舊。
 //   每次貼上 log 記一行「速度：講完到貼上 X 秒（字回來、整理好、貼上各花多少）」（只記 log，小框不顯示秒數）。
 //
 // 轉寫引擎看設定檔（bin/config.mjs）：local 本機 SenseVoice、openai 自己的 key（預設 gpt-transcribe 一般轉寫，
@@ -145,12 +145,12 @@ const ZH = /^zh/i.test(LANG);
 let bubbleKey = '';
 let lastAnchor = null;
 const bubbleOn = () => config.speed.bubble && (appMode || !!process.env.VOICE_DICTATION_HUD);
-function bubble(state, { text = '', detail = '', speaker = '', typing = false } = {}) {
+function bubble(state, { text = '', detail = '', speaker = '' } = {}) {
   if (!bubbleOn()) return;
-  const key = `${state}|${text}|${detail}|${speaker}|${typing}|${JSON.stringify(lastAnchor)}`;
+  const key = `${state}|${text}|${detail}|${speaker}|${JSON.stringify(lastAnchor)}`;
   if (key === bubbleKey) return;
   bubbleKey = key;
-  const content = state === 'hide' ? null : bubbleContent({ state, text, detail, speaker, typing }, ZH ? 'zh' : 'en');
+  const content = state === 'hide' ? null : bubbleContent({ state, text, detail, speaker }, ZH ? 'zh' : 'en');
   emit({ type: 'bubble', state, ...(content ?? {}), at: lastAnchor });
 }
 
@@ -578,7 +578,7 @@ function finishedPreview(turnNo) {
 // 講完比過聲紋才標「你說的」，別人講的說「別人在講話」（附上聽到的字）。ignored：剛切完的這句聲紋不像你時，本機預覽聽到的字
 // 游標在框裡（寫了草稿、正在邊講邊打，或游標在框裡等著打）：已經打進框的句子不再寫一次，還沒進框的（講不到 1 秒、聲紋還沒比夠、
 // 預覽還沒打上去）寫在小框，講話中一定看得到聽到的字（11/08 使用者：講到一半變成「聽著」，不知道有沒有聽到）；
-// 字都在框裡就寫「邊講邊打」。游標不在框裡照舊寫這段聽到的全部
+// 字都在框裡就不出小框。游標不在框裡照舊寫這段聽到的全部
 function showHeard(ignored) {
   if (state !== 'listening') return;
   const inField = drafts.typing() || (liveOn() && fieldEditable);
@@ -593,9 +593,11 @@ function showHeard(ignored) {
     speaker: voiceprint?.enrolled() ? lastSpeaker : '',
     ignored,
   });
-  if (shown) {
+  // 講話中聽到的字都已經打進框（邊講邊打）：框裡看得到，不出小框
+  const typedAll = shown?.state === 'hearing' && !shown.text && inField && drafts.shows(currentTurn);
+  if (shown && !typedAll) {
     const text = shown.state === 'working' && inField ? '' : shown.text;
-    bubble(shown.state, { text, speaker: shown.speaker, typing: inField && !text && drafts.shows(currentTurn) });
+    bubble(shown.state, { text, speaker: shown.speaker });
   }
   else if (!outputQueue.length && !outputBusy) bubble('hide');
 }
