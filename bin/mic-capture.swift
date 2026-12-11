@@ -313,7 +313,7 @@ func playedAt(_ time: Double, into frame: inout [Int16]) {
   }
 }
 
-// 結束時拆掉（私有的裝置、tap 這支程式被砍掉時系統也會收）
+// 結束時拆掉借來的裝置與 tap（被強制砍掉時系統也會收，但拆乾淨比較保險）；listen.mjs 停收音時送 SIGTERM，照正常結束走這裡
 atexit {
   if micDevice != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(micDevice) }
   if playedDevice != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(playedDevice) }
@@ -389,5 +389,10 @@ listen(system, kAudioHardwarePropertyDefaultInputDevice) { fail("麥克風裝置
 listen(mic, kAudioDevicePropertyDeviceIsAlive) { fail("麥克風裝置換了，重開", 0) }
 listen(micDevice, kAudioDevicePropertyNominalSampleRate) { fail("麥克風裝置換了，重開", 0) }
 if tapUID != nil { listen(system, kAudioHardwarePropertyDefaultOutputDevice) { control.async { startPlayed() } } }
+
+signal(SIGTERM, SIG_IGN)
+let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: control)
+terminate.setEventHandler { exit(0) }
+terminate.resume()
 
 dispatchMain()

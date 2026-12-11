@@ -745,7 +745,9 @@ function startCapture() {
 function stopCapture() {
   const child = ffmpeg;
   ffmpeg = null;
-  try { child?.kill('SIGKILL'); } catch { /* 已經結束 */ }
+  // 先請它結束（收音小幫手會把借來的錄音裝置、電腦聲音的 tap 還給系統），1 秒還沒結束才強制砍掉
+  try { child?.kill('SIGTERM'); } catch { /* 已經結束 */ }
+  if (child) setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已經結束 */ } }, 1000).unref();
   finishTurn();
   audioDebug.flush();
 }
