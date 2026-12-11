@@ -439,30 +439,33 @@ function takeBatch(chunk) {
     turnVerdict = null;
     if (engine.discard?.()) log('停 0.4 秒先送的轉寫作廢：又開口了');
   }
-  if (turn) {
-    const sec = (turn.endMs - turn.startMs) / 1000;
-    // 停 0.4 秒時已經算過這句的聲紋（之後沒再開口，聲音一樣）：直接記，不再算一次
-    const verdict = judgeTurn(sec, turnVerdict?.v);
-    turnVerdict = null;
-    const loud = `最大音量 ${turnPeak.toFixed(3)}${turnPeak >= 0.99 ? '，爆音' : ''}`;
-    turnPeak = 0;
-    const audioFile = audioDebug.turn(turnAudio, { verdict: verdict.verdict ?? (verdict.pass ? 'pass' : 'other'), sec });
-    if (verdict.pass) {
-      log(`切出一句 ${sec.toFixed(1)} 秒（${loud}），送去轉寫${audioFile ? `（音檔 ${audioFile}）` : ''}`);
-      queueTurn();
-    } else {
-      stageAudio();
-      engine.skip?.();
-      // 小框寫「別人在講話，這句不轉寫」，附上本機預覽聽到的字（看得到擋了什麼）
-      const heard = previews.get(currentTurn) ?? '';
-      if (audioFile) log(`擋掉的這句：音檔 ${audioFile}，本機預覽聽到「${heard}」`);
-      finishedPreview(currentTurn);
-      void drafts.drop(currentTurn);
-      showHeard(heard);
-    }
-    turnAudio = [];
-    turnAudioBytes = 0;
+  if (turn) endTurn(turn, '切出一句');
+}
+
+// 一句講完（停頓夠久切出來，或停麥克風時講到一半的那句）：比過聲紋像你才送去轉寫，不像就不轉寫、小框說別人在講話。how 記 log 用
+function endTurn(turn, how) {
+  const sec = (turn.endMs - turn.startMs) / 1000;
+  // 停 0.4 秒時已經算過這句的聲紋（之後沒再開口，聲音一樣）：直接記，不再算一次
+  const verdict = judgeTurn(sec, turnVerdict?.v);
+  turnVerdict = null;
+  const loud = `最大音量 ${turnPeak.toFixed(3)}${turnPeak >= 0.99 ? '，爆音' : ''}`;
+  turnPeak = 0;
+  const audioFile = audioDebug.turn(turnAudio, { verdict: verdict.verdict ?? (verdict.pass ? 'pass' : 'other'), sec });
+  if (verdict.pass) {
+    log(`${how} ${sec.toFixed(1)} 秒（${loud}），送去轉寫${audioFile ? `（音檔 ${audioFile}）` : ''}`);
+    queueTurn();
+  } else {
+    stageAudio();
+    engine.skip?.();
+    // 小框寫「別人在講話，這句不轉寫」，附上本機預覽聽到的字（看得到擋了什麼）
+    const heard = previews.get(currentTurn) ?? '';
+    if (audioFile) log(`擋掉的這句：音檔 ${audioFile}，本機預覽聽到「${heard}」`);
+    finishedPreview(currentTurn);
+    void drafts.drop(currentTurn);
+    showHeard(heard);
   }
+  turnAudio = [];
+  turnAudioBytes = 0;
 }
 
 // ---- 只聽使用者的聲音（聲紋，bin/voiceprint.mjs、core/voiceprint.mjs）----
@@ -594,15 +597,15 @@ function showHeard(ignored) {
   else if (!outputQueue.length && !outputBusy) bubble('hide');
 }
 
-// 停麥克風時把講到一半的那句送出去
+// 停麥克風時講到一半的那句：跟停頓切出來的一樣比過聲紋再送
 function finishTurn() {
   if (carry.length >= 2) takeBatch(Buffer.from(carry.subarray(0, carry.length - (carry.length % 2))));
   carry = Buffer.alloc(0);
   const { audio, turn } = splitter.finish();
   if (turn) {
-    log(`麥克風停了，講到一半的那句（${((turn.endMs - turn.startMs) / 1000).toFixed(1)} 秒）送去轉寫`);
     takeAudio(audio);
-    queueTurn();
+    for (const b of audio) { turnAudio.push(b); turnAudioBytes += b.length; }
+    endTurn(turn, '麥克風停了，講到一半的那句');
   }
   turnAudio = [];
   turnAudioBytes = 0;
