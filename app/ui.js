@@ -899,6 +899,17 @@ let bubbleTimer = null;
 let bubbleVisible = false;
 let bubbleWidth = 0; // 同一次顯示中寬度只變寬不變窄，字一直變時小框才不會左右跳
 
+// 一塊填色的圓角方塊（沒有框線、沒有標題）
+function filledBox(frame, radius) {
+  const box = $.NSBox.alloc.initWithFrame(frame);
+  box.setBoxType(4); // NSBoxCustom
+  box.setTitlePosition(0); // NSNoTitle
+  box.setBorderWidth(0);
+  box.setCornerRadius(radius);
+  box.setContentViewMargins($.NSMakeSize(0, 0));
+  return box;
+}
+
 function makeBubble() {
   // 無邊框、不會變成作用中的視窗（不搶游標）、滑鼠點穿過去、每個桌面和全螢幕 app 上都看得到
   const panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, 200, 40), 1 << 7, 2, false);
@@ -911,16 +922,13 @@ function makeBubble() {
   panel.setHidesOnDeactivate(false);
   panel.setCollectionBehavior((1 << 0) | (1 << 4) | (1 << 6) | (1 << 8)); // 所有桌面、不跟著切桌面動、不進 Cmd+`、全螢幕 app 旁邊
   panel.setAppearance($.NSAppearance.appearanceNamed('NSAppearanceNameDarkAqua'));
-  // 實心深色底（92% 不透明）：半透明的毛玻璃在白色背景上會變灰，白字看不清楚
-  const fx = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 200, 40));
-  fx.setWantsLayer(true);
-  fx.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.12, 0.92).CGColor);
-  fx.layer.setCornerRadius(10);
-  fx.layer.setMasksToBounds(true);
+  // 實心深色底（92% 不透明）：半透明的毛玻璃在白色背景上會變灰，白字看不清楚。
+  // 底和色條都用 NSBox 的填色，直接給 NSColor：layer 的 backgroundColor 要的 CGColor 在 JXA 裡沒人留著，
+  // 交給 CALayer 時可能已經被收掉（applet 會當在 CALayer setBackgroundColor）
+  const fx = filledBox($.NSMakeRect(0, 0, 200, 40), 10);
+  fx.setFillColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.12, 0.92));
   panel.setContentView(fx);
-  bubbleBar = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, BUBBLE_BAR_W, 40));
-  bubbleBar.setWantsLayer(true);
-  bubbleBar.layer.setCornerRadius(1.5);
+  bubbleBar = filledBox($.NSMakeRect(0, 0, BUBBLE_BAR_W, 40), 1.5);
   fx.addSubview(bubbleBar);
   bubbleTitle = $.NSTextField.labelWithString('');
   bubbleTitle.setLineBreakMode(4); // 太長截尾巴
@@ -942,14 +950,6 @@ function makeBubble() {
 }
 
 const BUBBLE_TONES = { blue: 'systemBlueColor', green: 'systemGreenColor', orange: 'systemOrangeColor', red: 'systemRedColor' };
-// 色條的顏色：系統色轉成固定的 sRGB 顏色存著，layer 拿它的 CGColor（顏色物件在，CGColor 就在）。
-// 系統色直接轉的 CGColor 是臨時的，JXA 交給 layer 前就可能被收掉，CALayer setBackgroundColor 會當掉
-const bubbleBarColors = {};
-function bubbleBarColor(tone) {
-  const name = BUBBLE_TONES[tone] ?? 'systemBlueColor';
-  bubbleBarColors[name] ??= $.NSColor[name].colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
-  return bubbleBarColors[name];
-}
 
 // 小框放哪：at 是左上角原點的螢幕座標（輔助使用的座標），換成 Cocoa 的左下角原點。
 // above：放在游標那行上面（已貼上、完成：剛貼的字從游標往右下長，放下面會蓋到）
@@ -1000,7 +1000,7 @@ function showBubble(e) {
   bubbleTitle.setStringValue(title);
   bubbleBody.setStringValue(body);
   bubbleBody.setHidden(titleOnly);
-  bubbleBar.layer.setBackgroundColor(bubbleBarColor(e.tone).CGColor);
+  bubbleBar.setFillColor($.NSColor[BUBBLE_TONES[e.tone] ?? 'systemBlueColor']);
   const titleSize = bubbleTitle.fittingSize;
   const bodySize = titleOnly ? { width: 0, height: 0 } : bubbleBody.fittingSize;
   const spin = busy ? 16 : 0;
