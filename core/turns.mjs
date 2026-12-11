@@ -139,7 +139,8 @@ export class AudioTurnDetector {
 // 斷句加上該送出去的聲音：開口前的 0.4 秒（4 批）先留著，判定開口時一起送，句子開頭的子音才不會被切掉；
 // 講話中每批照送，停頓夠久切一句。沒在講話的聲音不送。
 // push／finish 回傳 { audio, turn, tentative, resumed }：audio 是這次要送出去的聲音（PCM16 的位元組，0～5 批），
-// turn 是切出來的那句（沒有是 null）。
+// turn 是切出來的那句（沒有是 null）。push 的 detect 是判斷有沒有人在講話用的同一段時間的聲音（預設就是 samples）：
+// Mac 收音小幫手扣電腦聲音時給兩路，斷句看把殘留電腦聲音壓掉的那一路，送出去的是沒壓過、你的聲音照原樣的那一路（bin/echo/echo.h）。
 // 暫定斷句：講話中停了 tentativeMs（預設 400 ms）先報一次 tentative，呼叫端可以先把到這裡的聲音送去轉寫；
 // 還沒切句又有人聲就報 resumed（先送的那份作廢），沒有就等 850 ms 照常切句，先送的那份就是這句的結果（中間只有靜音）。
 // 存起來的是傳進來那批樣本本身，呼叫端每批要給新的陣列，不能重複用同一塊。
@@ -155,10 +156,10 @@ export class TurnSplitter {
   get speaking() { return this.detector.speaking; }
   get currentStartMs() { return this.detector.currentStartMs; }
 
-  push(samples, startMs) {
+  push(samples, startMs, detect = samples) {
     const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
     const wasSpeaking = this.detector.speaking;
-    const turn = this.detector.push(samples, startMs);
+    const turn = this.detector.push(detect, startMs);
     let audio = [];
     if (wasSpeaking) {
       audio = [bytes];
