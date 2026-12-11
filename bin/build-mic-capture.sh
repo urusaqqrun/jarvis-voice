@@ -7,5 +7,5 @@ shift
 DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-CC=/usr/bin/clang "$DIR/echo/build.sh" "$TMP/echo.a" "$@"
-/usr/bin/swiftc -O "$@" -import-objc-header "$DIR/echo/echo.h" "$DIR/mic-capture.swift" "$TMP/echo.a" -o "$OUT"
+CC=/usr/bin/clang CXX=/usr/bin/clang++ "$DIR/echo/build.sh" "$TMP/echo.a" "$@"
+/usr/bin/swiftc -O "$@" -import-objc-header "$DIR/echo/echo.h" "$DIR/mic-capture.swift" "$TMP/echo.a" -lc++ -o "$OUT"

@@ -112,7 +112,7 @@ iconutil -c icns -o "$RES/AppIcon.icns" "$STAGE/AppIcon.iconset"
 say "程式與正式相依"
 mkdir -p "$RES/app/app" "$RES/app/node_modules"
 cp "$REPO/app/ui.js" "$REPO/app/onboarding.js" "$RES/app/app/"
-rsync -a --exclude 'mic-capture' "$REPO/bin/" "$RES/app/bin/"
+rsync -a --exclude 'mic-capture' --exclude 'echo' "$REPO/bin/" "$RES/app/bin/"
 rsync -a "$REPO/core/" "$RES/app/core/"
 cp "$REPO/package.json" "$REPO/LICENSE" "$REPO/AI_SETUP.md" "$RES/app/"
 while IFS= read -r dir; do

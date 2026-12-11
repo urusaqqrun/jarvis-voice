@@ -662,7 +662,7 @@ function micHelper() {
   if (existsSync(MIC_HELPER_BUNDLED)) return MIC_HELPER_BUNDLED;
   try {
     if (existsSync(MIC_HELPER) && statSync(MIC_HELPER).mtimeMs >= micHelperSourceTime()) return MIC_HELPER;
-    log('編譯原生收音小幫手（第一次約 10 秒）');
+    log('編譯原生收音小幫手（含回音消除，第一次約一分鐘內）');
     mkdirSync(join(STATE_DIR, 'bin'), { recursive: true });
     const tmp = `${MIC_HELPER}.${process.pid}`;
     execFileSync(MIC_HELPER_BUILD, [tmp], { stdio: 'ignore', timeout: 300_000 });

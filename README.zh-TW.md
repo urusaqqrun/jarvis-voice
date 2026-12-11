@@ -222,7 +222,7 @@ AI 會：
 
 - `app/main.js`：選單列小程式的外殼，用 macOS 內建的 `osacompile` 包成 `JarvisVoice.app`，不用 Xcode。麥克風與輔助使用權限都算在它頭上。
 - `app/ui.js`：選單列的介面，以及帶起常駐程式的邏輯。外殼啟動時才讀進來，所以改它不用重包 app、權限也不用重給；改完從選單「結束」再打開就生效。
-- `bin/listen.mjs`：常駐程式。它看哪個 app 在最前面，用收音小幫手收音（`bin/mic-capture.swift`：Core Audio，順便用 `bin/echo` 把電腦正在播的聲音從麥克風扣掉；沒有 swiftc 時用 ffmpeg）、在本機切句，交給轉寫引擎；AI 整理開著就分段交給 AI，再寫進輸入框或執行指令。
+- `bin/listen.mjs`：常駐程式。它看哪個 app 在最前面，用收音小幫手收音（`bin/mic-capture.swift`：Core Audio，順便用 `bin/echo`（WebRTC 的回音消除 AEC3）把電腦正在播的聲音從麥克風扣掉；沒有 swiftc 時用 ffmpeg）、在本機切句，交給轉寫引擎；AI 整理開著就分段交給 AI，再寫進輸入框或執行指令。
 - `bin/engines/`：`batch.mjs`（OpenAI 一般轉寫）、`realtime.mjs`（即時轉寫，OpenAI、JarvisVoice 帳號或平行沙盒）、`local.mjs`（sherpa-onnx 跑 SenseVoice）。
 - `bin/own-keys.mjs`、`bin/set-key.mjs`：選單「設定自己的 key…」（先測再存、key 存鑰匙圈、切換轉寫與 AI 整理）。
 - `bin/account.mjs`、`bin/login.mjs`、`bin/credits.mjs`：JarvisVoice 帳號（瀏覽器授權、token 存鑰匙圈並自動更新、用點數轉寫與 AI 整理、購買點數）。

@@ -4,7 +4,7 @@
 // 電腦播的聲音：macOS 14.2 起用 Core Audio 的 process tap 拿整台電腦正在播的聲音（第一次會問「錄製系統聲音」的權限），
 // 放在另一個私有的 aggregate device（跟著喇叭的時鐘），兩邊照收到的時間（host time）對齊，每 10 ms 用 bin/echo 從麥克風的聲音扣掉
 // （喇叭的聲音被麥克風收到，就不會被當成有人在講話）。電腦播的聲音跟麥克風各收各的：拿不到、還在等權限、喇叭換了，
-// 麥克風照樣送，那段當作電腦沒聲音、什麼都不扣。電腦播完一段在 stderr 寫一行這段扣掉多少、回音晚多少，listen.mjs 記進 log。
+// 麥克風照樣送，那段當作電腦沒聲音、什麼都不扣。電腦播完一段在 stderr 寫一行這段扣掉多少，listen.mjs 記進 log。
 // 用 bin/build-mic-capture.sh 編（listen.mjs 第一次用時編到 <狀態資料夾>/bin/mic-capture）；沒有 swiftc 或開不起來就照舊用 ffmpeg。
 // 麥克風裝置換了（插耳機、藍牙）、取樣率變了就結束，listen.mjs 會重開；stdout 關了（listen 不要了）也結束。
 // 寫 stdout 排在另一條佇列，不在收音的 callback 裡寫：listen.mjs 卡住沒在讀（電腦很忙）時寫會卡住，卡在 callback 裡
@@ -167,7 +167,7 @@ func nanos(_ time: UnsafePointer<AudioTimeStamp>) -> Double? {
   time.pointee.mFlags.contains(.hostTimeValid) ? Double(AudioConvertHostTimeToNanos(time.pointee.mHostTime)) : nil
 }
 
-// ---- 電腦播完一段就記一行：播多久、麥克風收到多大、扣掉後剩多大（跟電腦沒在播時的底噪比）、回音晚多少 ----
+// ---- 電腦播完一段就記一行：播多久、麥克風收到多大、扣掉後剩多大（跟電腦沒在播時的底噪比）----
 
 final class EchoReport {
   private var samples = 0
@@ -176,7 +176,7 @@ final class EchoReport {
   private var stoppedFor = 0 // 電腦停了幾個 0.1 秒
   private var floors: [Double] = [] // 電腦沒在播時，最近 100 個 0.1 秒扣掉後的音量（取第 10 百分位當底噪）
 
-  func add(mic: UnsafePointer<Int16>, played: UnsafePointer<Int16>, out: UnsafePointer<Int16>, count: Int, delayMs: () -> Int32) {
+  func add(mic: UnsafePointer<Int16>, played: UnsafePointer<Int16>, out: UnsafePointer<Int16>, count: Int) {
     for i in 0..<count {
       let m = Double(mic[i]) / 32768
       let p = Double(played[i]) / 32768
@@ -200,8 +200,8 @@ final class EchoReport {
         if stoppedFor >= 20 {
           let total = Double(playing.windows * size)
           let floor = floors.sorted()[floors.count / 10]
-          say(String(format: "電腦播了 %.1f 秒：麥克風收到 RMS %.4f，扣掉後 %.4f（電腦沒在播時 %.4f），回音晚 %d ms",
-                     Double(playing.windows) / 10, (playing.mic / total).squareRoot(), (playing.out / total).squareRoot(), floor, delayMs()))
+          say(String(format: "電腦播了 %.1f 秒：麥克風收到 RMS %.4f，扣掉後 %.4f（電腦沒在播時 %.4f）",
+                     Double(playing.windows) / 10, (playing.mic / total).squareRoot(), (playing.out / total).squareRoot(), floor))
           playing = (0, 0, 0)
           stoppedFor = 0
         }
@@ -349,7 +349,7 @@ func takeMic(_ buffers: UnsafeMutableAudioBufferListPointer, at time: Double?) {
         reference.withUnsafeBufferPointer { played in
           cleaned.withUnsafeMutableBufferPointer { result in
             jv_echo_process(echo, mic.baseAddress, played.baseAddress, result.baseAddress)
-            report.add(mic: mic.baseAddress!, played: played.baseAddress!, out: result.baseAddress!, count: frame) { jv_echo_delay_ms(echo) }
+            report.add(mic: mic.baseAddress!, played: played.baseAddress!, out: result.baseAddress!, count: frame)
           }
         }
       }

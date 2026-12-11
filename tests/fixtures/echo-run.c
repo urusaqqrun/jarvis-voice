@@ -1,5 +1,4 @@
-// 測試用：讀麥克風收到的聲音和電腦播的聲音（24 kHz 單聲道 16-bit raw），跑 bin/echo 的回音消除，寫出扣掉之後的聲音，
-// 最後印出學到的回音晚多少 ms
+// 測試用：讀麥克風收到的聲音和電腦播的聲音（24 kHz 單聲道 16-bit raw），跑 bin/echo 的回音消除，寫出扣掉之後的聲音
 #include <stdio.h>
 
 #include "echo.h"
@@ -19,7 +18,6 @@ int main(int argc, char **argv) {
     jv_echo_process(st, mic, played, out);
     fwrite(out, 2, JV_ECHO_FRAME, outFile);
   }
-  printf("%d\n", jv_echo_delay_ms(st));
   jv_echo_destroy(st);
   fclose(micFile);
   fclose(playedFile);

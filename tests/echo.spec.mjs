@@ -1,7 +1,7 @@
-// 收音小幫手的回音消除（bin/echo，SpeexDSP）：電腦播的聲音經過喇叭、機身進到麥克風，扣掉之後不能再被斷句當成有人在講話；
+// 收音小幫手的回音消除（bin/echo，WebRTC AEC3）：電腦播的聲音經過喇叭、機身進到麥克風，扣掉之後不能再被斷句當成有人在講話；
 // 電腦沒在播時麥克風的聲音照原樣；你邊講、電腦邊播時，你講的要留著。
 // 聲音用合成的：像人講話的音節（聲帶脈衝過三個共振峰），加上一條模擬筆電喇叭到麥克風的回音路徑（延遲、反射、喇叭失真、底噪）。
-// 要有 C 編譯器（cc），沒有就跳過。
+// 要有 C、C++ 編譯器（cc、c++），沒有就跳過；第一次要編 WebRTC，約一兩分鐘。
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -14,8 +14,13 @@ import { AudioTurnDetector } from '../core/turns.mjs';
 const RATE = 24000;
 const ROOT = join(import.meta.dirname, '..');
 const CC = process.env.CC || 'cc';
+const CXX = process.env.CXX || 'c++';
 const skip = (() => {
-  try { execFileSync(CC, ['--version'], { stdio: 'ignore' }); return false; } catch { return '沒有 C 編譯器'; }
+  try {
+    execFileSync(CC, ['--version'], { stdio: 'ignore' });
+    execFileSync(CXX, ['--version'], { stdio: 'ignore' });
+    return false;
+  } catch { return '沒有 C／C++ 編譯器'; }
 })();
 
 // 可重現的亂數
@@ -113,19 +118,21 @@ function alignTo(out, ref, from, to) {
 }
 
 let runner = null;
-// 跑一次 bin/echo 的回音消除（用 bin/echo/build.sh 編的同一份）；delayMs 是它學到的回音晚多少
-let delayMs = -1;
+// 跑一次 bin/echo 的回音消除（用 bin/echo/build.sh 編的同一份）
 function cancel(mic, played) {
   if (!runner) {
     const dir = mkdtempSync(join(tmpdir(), 'jv-echo-'));
-    execFileSync(join(ROOT, 'bin', 'echo', 'build.sh'), [join(dir, 'echo.a')], { env: { ...process.env, CC } });
+    execFileSync(join(ROOT, 'bin', 'echo', 'build.sh'), [join(dir, 'echo.a')], { env: { ...process.env, CC, CXX } });
     runner = join(dir, 'echo-run');
-    execFileSync(CC, ['-O2', `-I${join(ROOT, 'bin', 'echo')}`, join(ROOT, 'tests', 'fixtures', 'echo-run.c'), join(dir, 'echo.a'), '-lm', '-o', runner]);
+    execFileSync(CC, ['-O2', `-I${join(ROOT, 'bin', 'echo')}`, '-c', join(ROOT, 'tests', 'fixtures', 'echo-run.c'), '-o', join(dir, 'echo-run.o')]);
+    // macOS 上 WebRTC 的 log 用到 CoreFoundation
+    const frameworks = process.platform === 'darwin' ? ['-framework', 'CoreFoundation'] : [];
+    execFileSync(CXX, [join(dir, 'echo-run.o'), join(dir, 'echo.a'), '-lpthread', '-lm', ...frameworks, '-o', runner]);
   }
   const dir = mkdtempSync(join(tmpdir(), 'jv-echo-run-'));
   writeFileSync(join(dir, 'mic.raw'), toPcm(mic));
   writeFileSync(join(dir, 'played.raw'), toPcm(played));
-  delayMs = Number(execFileSync(runner, [join(dir, 'mic.raw'), join(dir, 'played.raw'), join(dir, 'out.raw')], { encoding: 'utf8' }));
+  execFileSync(runner, [join(dir, 'mic.raw'), join(dir, 'played.raw'), join(dir, 'out.raw')]);
   return fromPcm(readFileSync(join(dir, 'out.raw')));
 }
 
@@ -159,39 +166,43 @@ function bands(x, from, to) {
   });
 }
 
-// 句子的起訖差不到一批（0.1 秒）就算一樣
-const sameTurns = (a, b) => a.length === b.length && a.every(([s, e], i) => Math.abs(s - b[i][0]) <= 0.1 && Math.abs(e - b[i][1]) <= 0.1);
-
-test('回音消除：電腦在播、你沒講話，學會回音晚多少，扣掉之後只剩房間底噪那麼小，斷句不再當成有人在講話', { skip }, (t) => {
+test('回音消除：電腦在播、你沒講話，回音晚 10～150 ms 都扣得掉（第 1 秒就少 10 dB、之後 30 dB 以上），只剩房間底噪那麼小，斷句不當成有人在講話', { skip }, (t) => {
   const played = speech(12, { seed: 1, f0: 110, rms: 0.15 });
-  const echo = throughSpeaker(played, {});
-  // 安靜的房間：回音扣掉多少
-  const quiet = cancel(add(echo, noise(12, { seed: 2, rms: 0.0005 })), played);
-  const erle = db(rmsOf(echo, at(3)), rmsOf(quiet, at(3)));
-  const learned = delayMs;
-  // 一般的房間（底噪 0.004）：扣掉之後剩多少、斷句有沒有句子
-  const room = noise(12, { seed: 2, rms: 0.004 });
-  const mic = add(echo, room);
-  const out = cancel(mic, played);
-  t.diagnostic(`安靜房間：學到回音晚 ${learned} ms，第 3 秒起少 ${erle.toFixed(1)} dB（第 1 秒少 ${db(rmsOf(echo, 0, at(1)), rmsOf(quiet, 0, at(1))).toFixed(1)} dB）；`
-    + `一般房間：麥克風 RMS ${rmsOf(mic, at(3)).toFixed(4)}，扣掉後 ${rmsOf(out, at(3)).toFixed(4)}（底噪 ${rmsOf(room).toFixed(4)}）；句子 ${JSON.stringify(turnsOf(out))}`);
-  assert.ok(turnsOf(mic).length > 0, '沒扣之前斷句會當成有人在講話');
-  assert.ok(erle >= 25, `少 ${erle.toFixed(1)} dB`);
-  assert.ok(Math.abs(learned - 30) <= 2, `學到回音晚 ${learned} ms（實際 30 ms）`);
-  assert.ok(rmsOf(out, at(3)) <= rmsOf(room) * 1.5, `扣掉後 ${rmsOf(out, at(3)).toFixed(4)}`);
-  assert.deepEqual(turnsOf(out).filter(([start]) => start >= 1), [], '扣掉之後 1 秒起沒有句子');
+  for (const delayMs of [10, 30, 150]) {
+    const echo = throughSpeaker(played, { delayMs });
+    // 安靜的房間：回音扣掉多少
+    const quiet = cancel(add(echo, noise(12, { seed: 2, rms: 0.0005 })), played);
+    const first = db(rmsOf(echo, 0, at(1)), rmsOf(quiet, 0, at(1)));
+    const later = db(rmsOf(echo, at(3)), rmsOf(quiet, at(3)));
+    // 一般的房間（底噪 0.004）：扣掉之後剩多少、斷句有沒有句子
+    const room = noise(12, { seed: 2, rms: 0.004 });
+    const mic = add(echo, room);
+    const out = cancel(mic, played);
+    t.diagnostic(`回音晚 ${delayMs} ms：安靜房間第 1 秒少 ${first.toFixed(1)} dB、第 3 秒起少 ${later.toFixed(1)} dB；`
+      + `一般房間：麥克風 RMS ${rmsOf(mic, at(3)).toFixed(4)}，扣掉後 ${rmsOf(out, at(3)).toFixed(4)}（底噪 ${rmsOf(room).toFixed(4)}）；句子 ${JSON.stringify(turnsOf(out))}`);
+    assert.ok(turnsOf(mic).length > 0, '沒扣之前斷句會當成有人在講話');
+    assert.ok(first >= 10 && later >= 30, `回音晚 ${delayMs} ms：第 1 秒少 ${first.toFixed(1)} dB、第 3 秒起少 ${later.toFixed(1)} dB`);
+    assert.ok(rmsOf(out, at(3)) <= rmsOf(room) * 1.5, `扣掉後 ${rmsOf(out, at(3)).toFixed(4)}`);
+    assert.deepEqual(turnsOf(out), [], `回音晚 ${delayMs} ms：扣掉之後沒有句子`);
+  }
 });
 
-test('回音消除：電腦沒在播，麥克風的聲音照原樣（各頻段音量差不到 1 dB，句子一樣）', { skip }, (t) => {
+test('回音消除：電腦沒在播，麥克風的聲音照原樣（各頻段、每 0.1 秒有聲音的地方音量都差不到 1 dB）', { skip }, (t) => {
   const near = add(speech(8, { seed: 3, f0: 180, rms: 0.06 }), noise(8, { seed: 4, rms: 0.004 }));
   const { lag, out } = alignTo(cancel(near, new Float64Array(near.length)), near, 1, 3);
   const diff = bands(out, at(1), at(7)).map((v, i) => v - bands(near, at(1), at(7))[i]);
-  t.diagnostic(`晚 ${lag} 個樣本；各頻段差 ${diff.map((d) => d.toFixed(2)).join(' ')} dB`);
+  // 一開口就照原樣：每 0.1 秒有聲音（比底噪大）的地方都比一次，從第一批開始
+  const windows = [];
+  for (let i = 0; i + at(0.1) <= at(7); i += at(0.1)) {
+    if (rmsOf(near, i, i + at(0.1)) >= 0.02) windows.push(db(rmsOf(out, i, i + at(0.1)), rmsOf(near, i, i + at(0.1))));
+  }
+  const worst = Math.max(...windows.map(Math.abs));
+  t.diagnostic(`晚 ${lag} 個樣本；各頻段差 ${diff.map((d) => d.toFixed(2)).join(' ')} dB；有聲音的 ${windows.length} 個 0.1 秒最多差 ${worst.toFixed(2)} dB`);
   assert.ok(diff.every((d) => Math.abs(d) < 1), diff.join(' '));
-  assert.ok(sameTurns(turnsOf(out), turnsOf(near)), `${JSON.stringify(turnsOf(out))} ${JSON.stringify(turnsOf(near))}`);
+  assert.ok(windows.length >= 10 && worst < 1, `${windows.length} 個 0.1 秒，最多差 ${worst.toFixed(2)} dB`);
 });
 
-test('回音消除：電腦一直在播、你中間講了 4 秒，你講的留著、電腦的聲音壓下去，電腦單獨播的地方沒有句子', { skip }, (t) => {
+test('回音消除：電腦一直在播、你中間講了 4 秒，你的聲音照原樣留著、比電腦的聲音多大 5 dB 以上，電腦單獨播的地方沒有句子', { skip }, (t) => {
   const played = speech(14, { seed: 5, f0: 100, rms: 0.15 });
   const near = new Float64Array(at(14));
   near.set(speech(4, { seed: 6, f0: 200, rms: 0.06 }), at(7));
@@ -199,11 +210,12 @@ test('回音消除：電腦一直在播、你中間講了 4 秒，你講的留�
   const mic = add(echo, near, noise(14, { seed: 8, rms: 0.004 }));
   const { lag, out } = alignTo(cancel(mic, played), near, 7, 11);
   const left = out.map((v, i) => v - near[i]); // 你講話那段扣掉之後，除了你的聲音還剩什麼（電腦的聲音、底噪）
-  const echoDown = db(rmsOf(echo, at(7), at(11)), rmsOf(left, at(7), at(11)));
-  const clarity = db(rmsOf(near, at(7), at(11)), rmsOf(left, at(7), at(11)));
   const before = db(rmsOf(near, at(7), at(11)), rmsOf(echo, at(7), at(11)));
-  const turns = turnsOf(out).filter(([start]) => start >= 1);
-  t.diagnostic(`晚 ${lag} 個樣本；你講話那段：你的聲音比其他聲音大 ${before.toFixed(1)} dB → ${clarity.toFixed(1)} dB（電腦的聲音少 ${echoDown.toFixed(1)} dB）；句子 ${JSON.stringify(turns)}`);
-  assert.ok(clarity >= before + 10, `你的聲音比其他聲音大 ${clarity.toFixed(1)} dB`);
+  const clarity = db(rmsOf(near, at(7), at(11)), rmsOf(left, at(7), at(11)));
+  const kept = db(rmsOf(out, at(7), at(11)), rmsOf(near, at(7), at(11)));
+  const turns = turnsOf(out);
+  t.diagnostic(`晚 ${lag} 個樣本；你講話那段：你的聲音比其他聲音大 ${before.toFixed(1)} dB → ${clarity.toFixed(1)} dB，你的聲音音量差 ${kept.toFixed(1)} dB；句子 ${JSON.stringify(turns)}`);
+  assert.ok(clarity >= before + 5, `你的聲音比其他聲音大 ${clarity.toFixed(1)} dB`);
+  assert.ok(Math.abs(kept) <= 3, `你的聲音音量差 ${kept.toFixed(1)} dB`);
   assert.ok(turns.length >= 1 && turns.every(([start, end]) => start >= 6.5 && end <= 11.6), JSON.stringify(turns));
 });
