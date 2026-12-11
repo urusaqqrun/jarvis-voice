@@ -150,6 +150,11 @@ test('真的講話：念出來的句子一路轉寫、整理，貼進測試視�
       const liveAt = events.findIndex((e) => e.type === 'live');
       if (c.live && (liveAt < 0 || liveAt > draftAt)) bad.push('講話中就要打進框');
       if (c.live) t.diagnostic(`${c.name}：講話中打進框 ${events.filter((e) => e.type === 'live').map((e) => `「${e.text}」`).join('')}`);
+      if (c.live) t.diagnostic(`${c.name}：小框與打進框的順序 ${events.filter((e) => e.type === 'bubble' || e.type === 'live').map((e) => (e.type === 'live' ? `[打進框「${e.text}」]` : `${e.state}${e.title ? `「${e.title}」` : ''}`)).join(' → ')}`);
+      // 字開始打進框，小框就收起來（框裡看得到），講完才出「整理中」
+      const typedFrom = events.findIndex((e) => e.type === 'live');
+      const afterTyped = typedFrom < 0 ? null : events.slice(typedFrom + 1).find((e) => e.type === 'bubble');
+      if (c.live && afterTyped?.state === 'hearing') bad.push(`字打進框之後小框還在：${afterTyped.title}`);
       if (bad.length) failures.push(`${c.name}（視窗裡「${value}」）：${bad.join('、')}\n${log.trim().split('\n').slice(-8).join('\n')}`);
     }
   } finally {
