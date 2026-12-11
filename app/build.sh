@@ -34,7 +34,6 @@ set_key CFBundleDisplayName string "JarvisVoice"
 set_key LSUIElement bool true
 set_key NSMicrophoneUsageDescription string "JarvisVoice 要用麥克風聽你講話，轉成文字寫進輸入框，或照你講的操作 app。"
 set_key NSAppleEventsUsageDescription string "JarvisVoice 要送出貼上（Cmd+V），把字放進輸入框。"
-set_key NSAudioCaptureUsageDescription string "JarvisVoice 要知道這台 Mac 正在播的聲音，把它從麥克風收到的聲音扣掉，影片、音樂、開會的聲音才不會被當成你講的話；你開口時也會先把其他 App 的聲音靜音，講完再恢復。這個聲音只在這台 Mac 上拿來扣掉，不會存下來或送出去。"
 
 # install.sh 給的版本戳記要在簽名前寫進去，簽完 .app 裡就不能再動
 if [[ -n "${BUILD_STAMP:-}" ]]; then

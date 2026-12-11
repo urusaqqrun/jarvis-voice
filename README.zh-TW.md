@@ -43,7 +43,7 @@ cd ~/jarvis-voice
 
 裝完選單列會出現「JarvisVoice」的圖示（循環箭頭包住三條聲波）。要給兩個權限，都只要一次（設定視窗會帶你開）：
 
-1. **麥克風**：跳出「JarvisVoice 想要取用麥克風」時按允許。系統也會問能不能錄製這台電腦的聲音（選用）：允許的話，電腦在放影片、音樂或開會時，喇叭的聲音會從麥克風扣掉，不會被當成你講的話；你開口講話時，其他 App 的聲音會先靜音，講完再恢復。這個聲音只在這台 Mac 上拿來扣掉，不存、不送出去。
+1. **麥克風**：跳出「JarvisVoice 想要取用麥克風」時按允許。
 2. **輔助使用**（貼上要用）：第一次講話時會跳出詢問，到「系統設定 → 隱私權與安全性 → 輔助使用」打開「JarvisVoice」。
 3. **螢幕錄影**（選用，讀不到畫面的 app 例如 LINE 才用得到）：第一次需要時會跳出詢問，到「系統設定 → 隱私權與安全性 → 螢幕錄影」打開「JarvisVoice」。
 
@@ -222,7 +222,7 @@ AI 會：
 
 - `app/main.js`：選單列小程式的外殼，用 macOS 內建的 `osacompile` 包成 `JarvisVoice.app`，不用 Xcode。麥克風與輔助使用權限都算在它頭上。
 - `app/ui.js`：選單列的介面，以及帶起常駐程式的邏輯。外殼啟動時才讀進來，所以改它不用重包 app、權限也不用重給；改完從選單「結束」再打開就生效。
-- `bin/listen.mjs`：常駐程式。它看哪個 app 在最前面，用收音小幫手收音（`bin/mic-capture.swift`：Core Audio，順便用 `bin/echo`（WebRTC 的回音消除 AEC3）把電腦正在播的聲音從麥克風扣掉；沒有 swiftc 時用 ffmpeg）、在本機切句，交給轉寫引擎；AI 整理開著就分段交給 AI，再寫進輸入框或執行指令。
+- `bin/listen.mjs`：常駐程式。它看哪個 app 在最前面，用 ffmpeg 收音、在本機切句，交給轉寫引擎；AI 整理開著就分段交給 AI，再寫進輸入框或執行指令。
 - `bin/engines/`：`batch.mjs`（OpenAI 一般轉寫）、`realtime.mjs`（即時轉寫，OpenAI、JarvisVoice 帳號或平行沙盒）、`local.mjs`（sherpa-onnx 跑 SenseVoice）。
 - `bin/own-keys.mjs`、`bin/set-key.mjs`：選單「設定自己的 key…」（先測再存、key 存鑰匙圈、切換轉寫與 AI 整理）。
 - `bin/account.mjs`、`bin/login.mjs`、`bin/credits.mjs`：JarvisVoice 帳號（瀏覽器授權、token 存鑰匙圈並自動更新、用點數轉寫與 AI 整理、購買點數）。

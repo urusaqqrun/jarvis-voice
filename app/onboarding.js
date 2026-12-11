@@ -76,8 +76,8 @@ function obCopy(step) {
       primary: t('打開系統設定', 'Open System Settings'), secondary: t('略過', 'Skip'),
     } : {
       step: 1, title: t('允許使用麥克風', 'Allow the microphone'),
-      body: t('JarvisVoice 要聽你講話。按下面的按鈕，系統詢問時選允許。\n\n系統也會問能不能錄製這台電腦的聲音：允許的話，電腦在放影片、音樂或開會時，喇叭的聲音會從麥克風扣掉，不會被當成你講的話；你開口講話時，其他 App 的聲音會先靜音，講完再恢復。\n\n用本機辨識時，聲音不會離開這台 Mac。',
-        'JarvisVoice needs to hear you. Click the button below and allow access when macOS asks.\n\nmacOS also asks whether JarvisVoice can record this computer’s audio. Allow it so videos, music and calls coming out of your speakers are removed from the microphone instead of being typed as if you said them; other apps are muted while you speak and come back when you’re done.\n\nWith on-device transcription, your audio never leaves this Mac.'),
+      body: t('JarvisVoice 要聽你講話。按下面的按鈕，系統詢問時選允許。\n\n用本機辨識時，聲音不會離開這台 Mac。',
+        'JarvisVoice needs to hear you. Click the button below and allow access when macOS asks.\n\nWith on-device transcription, your audio never leaves this Mac.'),
       primary: t('允許麥克風', 'Allow Microphone'), secondary: t('略過', 'Skip'),
       status: obMicAsked ? t('等你在系統視窗按允許…', 'Waiting for you to allow access in the macOS prompt…') : '', busy: obMicAsked,
     };
