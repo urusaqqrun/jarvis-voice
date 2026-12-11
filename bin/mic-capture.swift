@@ -168,11 +168,12 @@ func nanos(_ time: UnsafePointer<AudioTimeStamp>) -> Double? {
 }
 
 // ---- 電腦播完一段就記一行：播多久、麥克風收到多大、扣掉後剩多大（跟電腦沒在播時的底噪比）----
+// 用每 0.1 秒音量的中位數：電腦在播時你剛好講話、房間有大聲的聲音，不會把這段拉高
 
 final class EchoReport {
   private var samples = 0
   private var window = (mic: 0.0, played: 0.0, out: 0.0) // 這 0.1 秒的平方和
-  private var playing = (windows: 0, mic: 0.0, out: 0.0) // 這段電腦在播的時候：幾個 0.1 秒、平方和
+  private var playing: [(mic: Double, out: Double)] = [] // 這段電腦在播的時候，每 0.1 秒的音量
   private var stoppedFor = 0 // 電腦停了幾個 0.1 秒
   private var floors: [Double] = [] // 電腦沒在播時，最近 100 個 0.1 秒扣掉後的音量（取第 10 百分位當底噪）
 
@@ -186,23 +187,22 @@ final class EchoReport {
       window.out += o * o
     }
     samples += count
-    let size = Int(JV_ECHO_RATE) / 10
-    if samples < size { return }
-    if (window.played / Double(samples)).squareRoot() >= 0.003 {
-      playing = (playing.windows + 1, playing.mic + window.mic, playing.out + window.out)
+    if samples < Int(JV_ECHO_RATE) / 10 { return }
+    let n = Double(samples)
+    if (window.played / n).squareRoot() >= 0.003 {
+      playing.append(((window.mic / n).squareRoot(), (window.out / n).squareRoot()))
       stoppedFor = 0
     } else {
-      floors.append((window.out / Double(samples)).squareRoot())
+      floors.append((window.out / n).squareRoot())
       if floors.count > 100 { floors.removeFirst() }
-      if playing.windows > 0 {
+      if !playing.isEmpty {
         stoppedFor += 1
         // 停了 2 秒算這段播完
         if stoppedFor >= 20 {
-          let total = Double(playing.windows * size)
-          let floor = floors.sorted()[floors.count / 10]
-          say(String(format: "電腦播了 %.1f 秒：麥克風收到 RMS %.4f，扣掉後 %.4f（電腦沒在播時 %.4f）",
-                     Double(playing.windows) / 10, (playing.mic / total).squareRoot(), (playing.out / total).squareRoot(), floor))
-          playing = (0, 0, 0)
+          let median = { (values: [Double]) in values.sorted()[values.count / 2] }
+          say(String(format: "電腦播了 %.1f 秒：麥克風收到 RMS %.4f，扣掉後 %.4f（中位數；電腦沒在播時 %.4f）",
+                     Double(playing.count) / 10, median(playing.map(\.mic)), median(playing.map(\.out)), floors.sorted()[floors.count / 10]))
+          playing.removeAll()
           stoppedFor = 0
         }
       }
@@ -300,15 +300,16 @@ func startPlayed() {
   if started != noErr { say("沒有扣電腦播的聲音：電腦播的聲音收不進來（\(started)）") }
 }
 
-// 麥克風那段時間電腦播的聲音：對齊收到的時間，還沒收到、早就丟掉的地方當作沒聲音
-func playedAt(_ time: Double, into frame: inout [Int16]) {
-  guard let anchor = playedAnchor else {
-    frame.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
-    return
-  }
-  let first = anchor.index + Int(((time - anchor.nanos) * samplesPerNano).rounded())
+// 麥克風收到 time（ns）那一刻，電腦播的聲音在 played 的第幾個樣本；電腦的聲音停了（半秒沒有新的）是 nil
+func playedIndex(at time: Double) -> Int? {
+  guard let anchor = playedAnchor, time - anchor.nanos < 5e8 else { return nil }
+  return anchor.index + Int(((time - anchor.nanos) * samplesPerNano).rounded())
+}
+
+// 從 played 第 first 個樣本起取一段，還沒收到、早就丟掉的地方當作沒聲音
+func playedFrom(_ first: Int?, into frame: inout [Int16]) {
   for i in 0..<frame.count {
-    let index = first + i - playedStart
+    let index = (first ?? Int.min / 2) + i - playedStart
     frame[i] = index >= 0 && index < played.count ? played[index] : 0
   }
 }
@@ -342,9 +343,10 @@ func takeMic(_ buffers: UnsafeMutableAudioBufferListPointer, at time: Double?) {
   while micFifo.count >= frame {
     if let echo {
       let index = micEnd - micFifo.count
-      if let anchor = micAnchor {
-        playedAt(anchor.nanos + Double(index - anchor.index) / samplesPerNano, into: &reference)
-      }
+      let first = micAnchor.flatMap { playedIndex(at: $0.nanos + Double(index - $0.index) / samplesPerNano) }
+      // 電腦播的聲音比麥克風晚一點送到：這 10 ms 對應的還沒收到就等下一批（最多積 0.2 秒，等不到當作電腦沒聲音）
+      if let first, first + frame > playedStart + played.count, micFifo.count < 20 * frame { break }
+      playedFrom(first, into: &reference)
       micFifo.withUnsafeBufferPointer { mic in
         reference.withUnsafeBufferPointer { played in
           cleaned.withUnsafeMutableBufferPointer { result in

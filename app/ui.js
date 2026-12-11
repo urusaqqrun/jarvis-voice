@@ -942,6 +942,14 @@ function makeBubble() {
 }
 
 const BUBBLE_TONES = { blue: 'systemBlueColor', green: 'systemGreenColor', orange: 'systemOrangeColor', red: 'systemRedColor' };
+// 色條的顏色：系統色轉成固定的 sRGB 顏色存著，layer 拿它的 CGColor（顏色物件在，CGColor 就在）。
+// 系統色直接轉的 CGColor 是臨時的，JXA 交給 layer 前就可能被收掉，CALayer setBackgroundColor 會當掉
+const bubbleBarColors = {};
+function bubbleBarColor(tone) {
+  const name = BUBBLE_TONES[tone] ?? 'systemBlueColor';
+  bubbleBarColors[name] ??= $.NSColor[name].colorUsingColorSpace($.NSColorSpace.sRGBColorSpace);
+  return bubbleBarColors[name];
+}
 
 // 小框放哪：at 是左上角原點的螢幕座標（輔助使用的座標），換成 Cocoa 的左下角原點。
 // above：放在游標那行上面（已貼上、完成：剛貼的字從游標往右下長，放下面會蓋到）
@@ -984,7 +992,6 @@ function showBubble(e) {
   if (typeof e.title !== 'string') return;
   if (!bubblePanel) makeBubble();
   const { title, body = '', loud = false, busy = false, result = false } = e;
-  const color = $.NSColor[BUBBLE_TONES[e.tone] ?? 'systemBlueColor'];
   const titleOnly = !body;
   if (result || !bubbleVisible) bubbleWidth = 0;
   // 只有一行標題（已貼上、聽著）或沒貼上、出錯時標題亮、粗；有內文時標題是小的灰字
@@ -993,7 +1000,7 @@ function showBubble(e) {
   bubbleTitle.setStringValue(title);
   bubbleBody.setStringValue(body);
   bubbleBody.setHidden(titleOnly);
-  bubbleBar.layer.setBackgroundColor(color.CGColor);
+  bubbleBar.layer.setBackgroundColor(bubbleBarColor(e.tone).CGColor);
   const titleSize = bubbleTitle.fittingSize;
   const bodySize = titleOnly ? { width: 0, height: 0 } : bubbleBody.fittingSize;
   const spin = busy ? 16 : 0;
