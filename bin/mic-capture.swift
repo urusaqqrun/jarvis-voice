@@ -2,9 +2,9 @@
 // 取代 ffmpeg 的 avfoundation：10/25 在 Mac（M4 Max、內建麥克風）實測 ffmpeg 8.1（x86_64）、5.1（arm64）都一樣，
 // 10 秒只交出 8.9 秒聲音，約一成在收音那一層就掉了（講話中間少一截、句尾變「……」，log 裡卻什麼都沒有）。
 // 電腦播的聲音：macOS 14.2 起用 Core Audio 的 process tap 拿整台電腦正在播的聲音（第一次會問「錄製系統聲音」的權限），
-// 跟麥克風放進同一個私有的 aggregate device，同一個 IO 週期一起交來、同一個時鐘，每 10 ms 用 bin/echo 從麥克風的聲音扣掉
-// （喇叭的聲音被麥克風收到，就不會被當成有人在講話）。拿不到（系統太舊、建不起來）就照原樣送麥克風的聲音；
-// 沒給權限時拿到的是 0，什麼都不扣。電腦播完一段在 stderr 寫一行這段扣掉多少、回音晚多少，listen.mjs 記進 log。
+// 放在另一個私有的 aggregate device（跟著喇叭的時鐘），兩邊照收到的時間（host time）對齊，每 10 ms 用 bin/echo 從麥克風的聲音扣掉
+// （喇叭的聲音被麥克風收到，就不會被當成有人在講話）。電腦播的聲音跟麥克風各收各的：拿不到、還在等權限、喇叭換了，
+// 麥克風照樣送，那段當作電腦沒聲音、什麼都不扣。電腦播完一段在 stderr 寫一行這段扣掉多少、回音晚多少，listen.mjs 記進 log。
 // 用 bin/build-mic-capture.sh 編（listen.mjs 第一次用時編到 <狀態資料夾>/bin/mic-capture）；沒有 swiftc 或開不起來就照舊用 ffmpeg。
 // 麥克風裝置換了（插耳機、藍牙）、取樣率變了就結束，listen.mjs 會重開；stdout 關了（listen 不要了）也結束。
 // 寫 stdout 排在另一條佇列，不在收音的 callback 裡寫：listen.mjs 卡住沒在讀（電腦很忙）時寫會卡住，卡在 callback 裡
@@ -57,6 +57,73 @@ func inputStreams(_ device: AudioObjectID) -> [AudioStreamBasicDescription] {
   return ids.compactMap { property($0, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription()) }
 }
 
+func defaultDevice(_ selector: AudioObjectPropertySelector) -> AudioObjectID? {
+  let device = property(AudioObjectID(kAudioObjectSystemObject), selector, AudioObjectID(kAudioObjectUnknown))
+  return device == kAudioObjectUnknown ? nil : device
+}
+
+// 私有的 aggregate device：main 給時鐘，taps 是要收的 process tap（跟著 main 的時鐘重新取樣）
+func makeAggregate(main: String, taps: [String] = []) -> AudioObjectID? {
+  var description: [String: Any] = [
+    kAudioAggregateDeviceNameKey: "JarvisVoice",
+    kAudioAggregateDeviceUIDKey: "com.urusa.voice-dictation.capture.\(UUID().uuidString)",
+    kAudioAggregateDeviceMainSubDeviceKey: main,
+    kAudioAggregateDeviceIsPrivateKey: true,
+    kAudioAggregateDeviceIsStackedKey: false,
+    kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: main]],
+  ]
+  if !taps.isEmpty {
+    description[kAudioAggregateDeviceTapListKey] = taps.map { [kAudioSubTapUIDKey: $0, kAudioSubTapDriftCompensationKey: true] }
+    description[kAudioAggregateDeviceTapAutoStartKey] = true
+  }
+  var device = AudioObjectID(kAudioObjectUnknown)
+  return AudioHardwareCreateAggregateDevice(description as CFDictionary, &device) == noErr ? device : nil
+}
+
+// IO 週期交來的 buffer 混成單聲道：skip 前幾個 stream 不要（例如 aggregate 裡喇叭那個裝置自己的收音）
+final class Mixer {
+  private struct Part { let used: Bool; let channels: Int }
+  private let parts: [Part]
+  private let channels: Int
+  let rate: Double
+
+  init?(device: AudioObjectID, skip: Int) {
+    let streams = inputStreams(device)
+    guard streams.count > skip,
+          streams.allSatisfy({ $0.mFormatID == kAudioFormatLinearPCM && $0.mFormatFlags & kAudioFormatFlagIsFloat != 0 && $0.mBitsPerChannel == 32 }) else { return nil }
+    var parts: [Part] = []
+    for (index, stream) in streams.enumerated() {
+      let used = index >= skip
+      if stream.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {
+        parts += Array(repeating: Part(used: used, channels: 1), count: Int(stream.mChannelsPerFrame))
+      } else {
+        parts.append(Part(used: used, channels: Int(stream.mChannelsPerFrame)))
+      }
+    }
+    self.parts = parts
+    channels = parts.filter(\.used).reduce(0) { $0 + $1.channels }
+    rate = property(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? streams[skip].mSampleRate
+  }
+
+  var channelCount: Int { channels }
+
+  // 混好的單聲道寫進 into，回傳幾個 frame（格式不對回 0）
+  func mix(_ buffers: UnsafeMutableAudioBufferListPointer, into: UnsafeMutablePointer<Float>, capacity: Int) -> Int {
+    guard buffers.count == parts.count, let first = parts.firstIndex(where: \.used) else { return 0 }
+    let frames = Int(buffers[first].mDataByteSize) / 4 / parts[first].channels
+    if frames == 0 || frames > capacity { return 0 }
+    into.update(repeating: 0, count: frames)
+    let weight = 1 / Float(channels)
+    for (part, buffer) in zip(parts, buffers) where part.used {
+      guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+      for f in 0..<min(frames, Int(buffer.mDataByteSize) / 4 / part.channels) {
+        for c in 0..<part.channels { into[f] += data[f * part.channels + c] * weight }
+      }
+    }
+    return frames
+  }
+}
+
 // ---- 轉成 24 kHz 16-bit ----
 
 // 一次餵一塊，之後回 noDataNow（不是 endOfStream）：轉換器留著重新取樣的狀態，塊跟塊之間接得起來
@@ -75,8 +142,11 @@ final class Resampler {
     output = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: AVAudioFrameCount(Double(Resampler.capacity) * Double(JV_ECHO_RATE) / rate) + 64)!
   }
 
-  // input 前 count 個樣本轉好接到 fifo 後面
-  func convert(_ count: Int, into fifo: inout [Int16]) {
+  var samples: UnsafeMutablePointer<Float> { input.floatChannelData![0] }
+
+  // input 前 count 個樣本轉好接到 fifo 後面，回傳接了幾個
+  @discardableResult
+  func convert(_ count: Int, into fifo: inout [Int16]) -> Int {
     input.frameLength = AVAudioFrameCount(count)
     var fed = false
     var error: NSError?
@@ -86,9 +156,15 @@ final class Resampler {
       status.pointee = .haveData
       return self.input
     }
-    if error != nil || output.frameLength == 0 { return }
+    if error != nil || output.frameLength == 0 { return 0 }
     fifo.append(contentsOf: UnsafeBufferPointer(start: output.int16ChannelData![0], count: Int(output.frameLength)))
+    return Int(output.frameLength)
   }
+}
+
+// 這個 IO 週期第一個樣本收到的時間（ns）
+func nanos(_ time: UnsafePointer<AudioTimeStamp>) -> Double? {
+  time.pointee.mFlags.contains(.hostTimeValid) ? Double(AudioConvertHostTimeToNanos(time.pointee.mHostTime)) : nil
 }
 
 // ---- 電腦播完一段就記一行：播多久、麥克風收到多大、扣掉後剩多大（跟電腦沒在播時的底噪比）、回音晚多少 ----
@@ -136,13 +212,21 @@ final class EchoReport {
   }
 }
 
-// ---- 收音裝置：麥克風（＋電腦播的聲音）----
+// ---- 麥克風 ----
 
-let system = AudioObjectID(kAudioObjectSystemObject)
-guard let mic = property(system, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(kAudioObjectUnknown)),
-      mic != kAudioObjectUnknown, let micUID = deviceUID(mic) else { fail("麥克風開不起來（沒有輸入裝置）", 2) }
-let micStreamCount = inputStreams(mic).count
-if micStreamCount == 0 { fail("麥克風開不起來（這個裝置不能收音）", 2) }
+guard let mic = defaultDevice(kAudioHardwarePropertyDefaultInputDevice), let micUID = deviceUID(mic), !inputStreams(mic).isEmpty else {
+  fail("麥克風開不起來（沒有輸入裝置）", 2)
+}
+let micDevice = makeAggregate(main: micUID) ?? kAudioObjectUnknown
+if micDevice == kAudioObjectUnknown { fail("麥克風開不起來（建不起收音裝置）", 3) }
+guard let micMixer = Mixer(device: micDevice, skip: 0) else { fail("麥克風開不起來（收音格式不是 32-bit 浮點）", 3) }
+let micResampler = Resampler(rate: micMixer.rate)
+
+// 兩邊的 IO 都排在這條佇列：一次只跑一邊，共用的東西不用上鎖
+let io = DispatchQueue(label: "jarvis-voice.mic-capture.io")
+let samplesPerNano = Double(JV_ECHO_RATE) / 1e9
+
+// ---- 電腦播的聲音（macOS 14.2 起）：自己一個裝置，喇叭換了就換一個 ----
 
 var tap = AudioObjectID(kAudioObjectUnknown)
 var tapUID: String?
@@ -157,118 +241,124 @@ if #available(macOS 14.2, *) {
   if status == noErr { tapUID = description.uuid.uuidString } else { withoutTap = "拿不到電腦播的聲音（\(status)）" }
 }
 
-func makeDevice(tap tapUID: String?) -> AudioObjectID? {
-  var description: [String: Any] = [
-    kAudioAggregateDeviceNameKey: "JarvisVoice",
-    kAudioAggregateDeviceUIDKey: "com.urusa.voice-dictation.capture.\(UUID().uuidString)",
-    kAudioAggregateDeviceMainSubDeviceKey: micUID,
-    kAudioAggregateDeviceIsPrivateKey: true,
-    kAudioAggregateDeviceIsStackedKey: false,
-    kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: micUID]],
-  ]
-  if let tapUID {
-    // 電腦播的聲音跟著麥克風的時鐘走
-    description[kAudioAggregateDeviceTapListKey] = [[kAudioSubTapUIDKey: tapUID, kAudioSubTapDriftCompensationKey: true]]
-    description[kAudioAggregateDeviceTapAutoStartKey] = true
+var playedDevice = AudioObjectID(kAudioObjectUnknown)
+var playedProc: AudioDeviceIOProcID?
+var played: [Int16] = [] // 最近收到的電腦聲音（24 kHz），played[0] 是第 playedStart 個樣本
+var playedStart = 0
+var playedAnchor: (index: Int, nanos: Double)? // 第 index 個樣本是什麼時候收到的
+var playedHeard = false
+
+// 建（或重建）收電腦聲音的裝置：時鐘跟著現在的喇叭。在 control 這條佇列做：停舊裝置要等它的 IO 跑完，不能卡在 io 上
+let control = DispatchQueue(label: "jarvis-voice.mic-capture.control")
+func startPlayed() {
+  if let playedProc {
+    AudioDeviceStop(playedDevice, playedProc)
+    AudioDeviceDestroyIOProcID(playedDevice, playedProc)
   }
-  var device = AudioObjectID(kAudioObjectUnknown)
-  return AudioHardwareCreateAggregateDevice(description as CFDictionary, &device) == noErr ? device : nil
+  if playedDevice != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(playedDevice) }
+  playedProc = nil
+  playedDevice = kAudioObjectUnknown
+  io.sync {
+    played.removeAll()
+    playedStart = 0
+    playedAnchor = nil
+  }
+  guard let tapUID, let speaker = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice), let speakerUID = deviceUID(speaker),
+        let device = makeAggregate(main: speakerUID, taps: [tapUID]) else {
+    say("沒有扣電腦播的聲音：電腦播的聲音收不進來")
+    return
+  }
+  playedDevice = device
+  guard let mixer = Mixer(device: device, skip: inputStreams(speaker).count) else {
+    say("沒有扣電腦播的聲音：電腦播的聲音格式不對")
+    return
+  }
+  let resampler = Resampler(rate: mixer.rate)
+  var proc: AudioDeviceIOProcID?
+  let status = AudioDeviceCreateIOProcIDWithBlock(&proc, device, io) { _, input, inputTime, _, _ in
+    let frames = mixer.mix(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)), into: resampler.samples, capacity: Int(Resampler.capacity))
+    guard frames > 0, let at = nanos(inputTime) else { return }
+    playedAnchor = (playedStart + played.count, at)
+    resampler.convert(frames, into: &played)
+    // 留最近 2～3 秒
+    if played.count > 3 * Int(JV_ECHO_RATE) {
+      let extra = played.count - 2 * Int(JV_ECHO_RATE)
+      played.removeFirst(extra)
+      playedStart += extra
+    }
+    if !playedHeard {
+      playedHeard = true
+      say("扣掉電腦播的聲音：開（\(Int(mixer.rate)) Hz）")
+    }
+  }
+  guard status == noErr, let proc else {
+    say("沒有扣電腦播的聲音：電腦播的聲音收不進來（\(status)）")
+    return
+  }
+  playedProc = proc
+  let started = AudioDeviceStart(device, proc)
+  if started != noErr { say("沒有扣電腦播的聲音：電腦播的聲音收不進來（\(started)）") }
 }
 
-var device = AudioObjectID(kAudioObjectUnknown)
-if let tapUID, let made = makeDevice(tap: tapUID) {
-  device = made
-} else {
-  if tapUID != nil {
-    withoutTap = "電腦播的聲音放不進收音裝置"
-    tapUID = nil
+// 麥克風那段時間電腦播的聲音：對齊收到的時間，還沒收到、早就丟掉的地方當作沒聲音
+func playedAt(_ time: Double, into frame: inout [Int16]) {
+  guard let anchor = playedAnchor else {
+    frame.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+    return
   }
-  guard let made = makeDevice(tap: nil) else { fail("麥克風開不起來（建不起收音裝置）", 3) }
-  device = made
+  let first = anchor.index + Int(((time - anchor.nanos) * samplesPerNano).rounded())
+  for i in 0..<frame.count {
+    let index = first + i - playedStart
+    frame[i] = index >= 0 && index < played.count ? played[index] : 0
+  }
 }
+
 // 結束時拆掉（私有的裝置、tap 這支程式被砍掉時系統也會收）
 atexit {
-  if device != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(device) }
+  if micDevice != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(micDevice) }
+  if playedDevice != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(playedDevice) }
   if #available(macOS 14.2, *), tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
 }
-
-// 收音裝置交來的 buffer：前面是麥克風的 stream，電腦播的聲音在後面；都是 32-bit 浮點
-let streams = inputStreams(device)
-guard streams.count >= micStreamCount,
-      streams.allSatisfy({ $0.mFormatID == kAudioFormatLinearPCM && $0.mFormatFlags & kAudioFormatFlagIsFloat != 0 && $0.mBitsPerChannel == 32 }) else {
-  fail("麥克風開不起來（收音格式不是 32-bit 浮點）", 3)
-}
-let hasTap = tapUID != nil && streams.count > micStreamCount
-struct Part { let played: Bool; let channels: Int }
-var parts: [Part] = []
-for (index, stream) in streams.enumerated() {
-  let played = index >= micStreamCount
-  if stream.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 {
-    parts += Array(repeating: Part(played: played, channels: 1), count: Int(stream.mChannelsPerFrame))
-  } else {
-    parts.append(Part(played: played, channels: Int(stream.mChannelsPerFrame)))
-  }
-}
-let micChannels = parts.filter { !$0.played }.reduce(0) { $0 + $1.channels }
-let playedChannels = parts.filter { $0.played }.reduce(0) { $0 + $1.channels }
-// 收音裝置一個 IO 週期所有 stream 都是同一個取樣率（電腦播的聲音照麥克風的時鐘重新取樣過）
-let rate = property(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? streams[0].mSampleRate
-let micResampler = Resampler(rate: rate)
-let playedResampler = hasTap ? Resampler(rate: rate) : nil
 
 // ---- 每 10 ms 扣一次，滿 0.1 秒寫出去 ----
 
 let frame = Int(JV_ECHO_FRAME)
-let echo = hasTap ? jv_echo_create() : nil
+let echo = tapUID != nil ? jv_echo_create() : nil
 let report = EchoReport()
 var micFifo: [Int16] = []
-var playedFifo: [Int16] = []
+var micEnd = 0 // 到現在收到幾個麥克風樣本（24 kHz）
+var micAnchor: (index: Int, nanos: Double)?
 var pending: [Int16] = []
+var reference = [Int16](repeating: 0, count: frame)
 var cleaned = [Int16](repeating: 0, count: frame)
 let out = FileHandle.standardOutput
 let writer = DispatchQueue(label: "jarvis-voice.mic-capture.write")
 
-func take(_ buffers: UnsafeMutableAudioBufferListPointer) {
-  guard buffers.count == parts.count else { return }
-  let frames = Int(buffers[0].mDataByteSize) / 4 / parts[0].channels
-  if frames == 0 || frames > Int(Resampler.capacity) { return }
-  // 各自混成單聲道
-  let micMono = micResampler.input.floatChannelData![0]
-  let playedMono = playedResampler?.input.floatChannelData![0]
-  micMono.update(repeating: 0, count: frames)
-  playedMono?.update(repeating: 0, count: frames)
-  for (part, buffer) in zip(parts, buffers) {
-    guard let data = buffer.mData?.assumingMemoryBound(to: Float.self), let into = part.played ? playedMono : micMono else { continue }
-    let weight = 1 / Float(part.played ? playedChannels : micChannels)
-    for f in 0..<min(frames, Int(buffer.mDataByteSize) / 4 / part.channels) {
-      for c in 0..<part.channels { into[f] += data[f * part.channels + c] * weight }
-    }
-  }
-  micResampler.convert(frames, into: &micFifo)
-  playedResampler?.convert(frames, into: &playedFifo)
+func takeMic(_ buffers: UnsafeMutableAudioBufferListPointer, at time: Double?) {
+  let frames = micMixer.mix(buffers, into: micResampler.samples, capacity: Int(Resampler.capacity))
+  if frames == 0 { return }
+  if let time { micAnchor = (micEnd, time) }
+  micEnd += micResampler.convert(frames, into: &micFifo)
   while micFifo.count >= frame {
     if let echo {
-      if playedFifo.count < frame {
-        // 電腦的聲音照理跟麥克風一起到；等不到 80 ms 就當它這段沒聲音，不讓麥克風的聲音積著
-        if micFifo.count < 8 * frame { break }
-        playedFifo += [Int16](repeating: 0, count: frame - playedFifo.count)
+      let index = micEnd - micFifo.count
+      if let anchor = micAnchor {
+        playedAt(anchor.nanos + Double(index - anchor.index) / samplesPerNano, into: &reference)
       }
       micFifo.withUnsafeBufferPointer { mic in
-        playedFifo.withUnsafeBufferPointer { played in
+        reference.withUnsafeBufferPointer { played in
           cleaned.withUnsafeMutableBufferPointer { result in
             jv_echo_process(echo, mic.baseAddress, played.baseAddress, result.baseAddress)
             report.add(mic: mic.baseAddress!, played: played.baseAddress!, out: result.baseAddress!, count: frame) { jv_echo_delay_ms(echo) }
           }
         }
       }
-      playedFifo.removeFirst(frame)
       pending += cleaned
     } else {
       pending += micFifo[0..<frame]
     }
     micFifo.removeFirst(frame)
   }
-  if playedFifo.count > micFifo.count + 8 * frame { playedFifo.removeFirst(playedFifo.count - micFifo.count) }
   if pending.count >= Int(JV_ECHO_RATE) / 10 {
     let data = pending.withUnsafeBufferPointer { Data(buffer: $0) }
     pending.removeAll(keepingCapacity: true)
@@ -278,24 +368,26 @@ func take(_ buffers: UnsafeMutableAudioBufferListPointer) {
   }
 }
 
-var proc: AudioDeviceIOProcID?
-let io = DispatchQueue(label: "jarvis-voice.mic-capture.io")
-var status = AudioDeviceCreateIOProcIDWithBlock(&proc, device, io) { _, input, _, _, _ in
-  take(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)))
+var micProc: AudioDeviceIOProcID?
+var status = AudioDeviceCreateIOProcIDWithBlock(&micProc, micDevice, io) { _, input, inputTime, _, _ in
+  takeMic(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)), at: nanos(inputTime))
 }
-if status != noErr || proc == nil { fail("麥克風開不起來（\(status)）", 4) }
-status = AudioDeviceStart(device, proc)
+if status != noErr || micProc == nil { fail("麥克風開不起來（\(status)）", 4) }
+status = AudioDeviceStart(micDevice, micProc)
 if status != noErr { fail("麥克風開不起來（\(status)）", 4) }
-say(hasTap
-  ? "扣掉電腦播的聲音：開（\(Int(rate)) Hz，麥克風 \(micChannels) 聲道）"
-  : "沒有扣電腦播的聲音：\(withoutTap)（\(Int(rate)) Hz，麥克風 \(micChannels) 聲道）")
+say("收音：\(Int(micMixer.rate)) Hz，麥克風 \(micMixer.channelCount) 聲道")
 
-func restartOnChange(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) {
+// 麥克風先開好再接電腦播的聲音：等權限、建不起來都不影響收音
+if tapUID != nil { control.async { startPlayed() } } else { say("沒有扣電腦播的聲音：\(withoutTap)") }
+
+func listen(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ action: @escaping () -> Void) {
   var addr = address(selector)
-  AudioObjectAddPropertyListenerBlock(object, &addr, nil) { _, _ in fail("麥克風裝置換了，重開", 0) }
+  AudioObjectAddPropertyListenerBlock(object, &addr, nil) { _, _ in action() }
 }
-restartOnChange(system, kAudioHardwarePropertyDefaultInputDevice)
-restartOnChange(mic, kAudioDevicePropertyDeviceIsAlive)
-restartOnChange(device, kAudioDevicePropertyNominalSampleRate)
+let system = AudioObjectID(kAudioObjectSystemObject)
+listen(system, kAudioHardwarePropertyDefaultInputDevice) { fail("麥克風裝置換了，重開", 0) }
+listen(mic, kAudioDevicePropertyDeviceIsAlive) { fail("麥克風裝置換了，重開", 0) }
+listen(micDevice, kAudioDevicePropertyNominalSampleRate) { fail("麥克風裝置換了，重開", 0) }
+if tapUID != nil { listen(system, kAudioHardwarePropertyDefaultOutputDevice) { control.async { startPlayed() } } }
 
 dispatchMain()
