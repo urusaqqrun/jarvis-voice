@@ -15,7 +15,8 @@ for arg in "$@"; do
   case "$arg" in arm64-*|aarch64-*) ARCH=arm64 ;; x86_64-*) ARCH=x86_64 ;; esac
 done
 case "$ARCH" in arm64|aarch64) ARCH=arm64; ARCH_DEFS="-DWEBRTC_ARCH_ARM64 -DWEBRTC_HAS_NEON" ;; *) ARCH_DEFS="-DWEBRTC_ENABLE_AVX2" ;; esac
-case "$(uname -s)" in Darwin) OS_DEFS="-DWEBRTC_MAC" ;; *) OS_DEFS="-DWEBRTC_LINUX" ;; esac
+# Linux 要 _GNU_SOURCE 才有 M_PI（pffft 用到）
+case "$(uname -s)" in Darwin) OS_DEFS="-DWEBRTC_MAC" ;; *) OS_DEFS="-DWEBRTC_LINUX -D_GNU_SOURCE" ;; esac
 
 # 這個平台要編的檔案：「檔案\0額外參數\0」一對一對
 section="all"
