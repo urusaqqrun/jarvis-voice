@@ -43,7 +43,7 @@ Update with `git pull && ./install.sh`.
 
 The JarvisVoice icon (a circular arrow around three sound bars) appears in the menu bar. macOS asks for two permissions, once each (the setup window takes you through them):
 
-1. **Microphone**: allow it when "JarvisVoice would like to access the microphone" appears. macOS also asks whether JarvisVoice can record this computer's audio (optional): allow it so videos, music and calls coming out of your speakers are removed from the microphone instead of being typed as if you said them. That audio is only used on this Mac and never saved or sent.
+1. **Microphone**: allow it when "JarvisVoice would like to access the microphone" appears. macOS also asks whether JarvisVoice can record this computer's audio (optional): allow it so videos, music and calls coming out of your speakers are removed from the microphone instead of being typed as if you said them. That audio is only used on this Mac and never saved or sent. What it learns about how sound travels from your speakers to your microphone (not the audio itself) is kept in `~/.voice-dictation/echo`, one small file per microphone and speaker pair, so it doesn't have to learn again when listening restarts.
 2. **Accessibility** (needed to paste): you're asked the first time you speak. Turn on "JarvisVoice" in System Settings → Privacy & Security → Accessibility.
 3. **Screen Recording** (optional, only for apps it can't read, such as LINE): you're asked the first time it's needed. Turn on "JarvisVoice" in System Settings → Privacy & Security → Screen Recording.
 

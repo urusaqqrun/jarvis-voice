@@ -7,5 +7,7 @@ SHA-256 `ae9302824b2038d394f10213cab05312c564a038434269f11dbf68f511f9f9fe`），
 （https://github.com/abseil/abseil-cpp/releases/download/20240722.0/abseil-cpp-20240722.0.tar.gz ，
 SHA-256 `f50e5ac311a81382da7fa75b97310e4b9006474f9560ac46f54a9967f07d4ae3`），Apache 2.0，見 `../abseil/LICENSE`。
 
-內容沒改，只放用得到的檔案：連結 AudioProcessing 實際用到的原始碼（照官方 meson 建置連結出來的那些，另加 arm64 的 NEON 版），
+只改了一處：AEC3 加上拿出、放回線性濾波器係數的介面（`EchoCanceller3`、`BlockProcessor`、`EchoRemover`、`Subtractor` 的
+`GetFilter`／`SetFilter`，用 `AdaptiveFirFilter` 原本就有的同名函式），收音小幫手把學會的回音路徑存起來、重開時直接用（見 `../echo.cc`）。
+其他內容沒改，只放用得到的檔案：連結 AudioProcessing 實際用到的原始碼（照官方 meson 建置連結出來的那些，另加 arm64 的 NEON 版），
 `webrtc/` 底下全部的標頭檔，abseil 用到的 8 個原始碼與那幾個目錄的標頭檔。要編哪些檔在 `../sources.txt`，怎麼編在 `../build.sh`。

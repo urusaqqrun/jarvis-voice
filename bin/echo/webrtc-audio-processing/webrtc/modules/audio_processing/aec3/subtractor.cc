@@ -175,6 +175,13 @@ void Subtractor::ExitInitialState() {
   }
 }
 
+void Subtractor::SetFilter(const std::vector<std::vector<FftData>>& H) {
+  for (size_t ch = 0; ch < num_capture_channels_; ++ch) {
+    refined_filters_[ch]->SetFilter(H.size(), H);
+    coarse_filter_[ch]->SetFilter(H.size(), H);
+  }
+}
+
 void Subtractor::Process(const RenderBuffer& render_buffer,
                          const Block& capture,
                          const RenderSignalAnalyzer& render_signal_analyzer,

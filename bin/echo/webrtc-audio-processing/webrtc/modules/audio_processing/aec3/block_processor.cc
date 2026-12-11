@@ -63,6 +63,13 @@ class BlockProcessorImpl final : public BlockProcessor {
   void SetAudioBufferDelay(int delay_ms) override;
   void SetCaptureOutputUsage(bool capture_output_used) override;
 
+  const std::vector<std::vector<FftData>>& GetFilter() const override {
+    return echo_remover_->GetFilter();
+  }
+  void SetFilter(const std::vector<std::vector<FftData>>& H) override {
+    echo_remover_->SetFilter(H);
+  }
+
  private:
   static std::atomic<int> instance_count_;
   std::unique_ptr<ApmDataDumper> data_dumper_;

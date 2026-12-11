@@ -135,6 +135,14 @@ class EchoRemoverImpl final : public EchoRemover {
     capture_output_used_ = capture_output_used;
   }
 
+  const std::vector<std::vector<FftData>>& GetFilter() const override {
+    return subtractor_.GetFilter();
+  }
+
+  void SetFilter(const std::vector<std::vector<FftData>>& H) override {
+    subtractor_.SetFilter(H);
+  }
+
  private:
   // Selects which of the coarse and refined linear filter outputs that is most
   // appropriate to pass to the suppressor and forms the linear filter output by

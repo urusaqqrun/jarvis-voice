@@ -18,8 +18,13 @@ extern "C" {
 
 typedef struct JvEcho JvEcho;
 
-JvEcho *jv_echo_create(void);
+// 學會的回音路徑（聲音從喇叭到麥克風怎麼走：AEC3 的線性濾波器係數，約 7 KB，不含任何聲音）存在檔裡，一組麥克風＋喇叭一個檔。
+// state_path 是這組的檔（NULL、還沒有、讀不了都從頭學）；restored 寫回有沒有讀到（可以是 NULL）。
+// 從頭學時，放的聲音頻譜很尖（例如合成語音）要學好幾秒，這段電腦的聲音會漏進斷句那一路；讀到就從學會的狀態開始
+JvEcho *jv_echo_create(const char *state_path, int *restored);
 void jv_echo_process(JvEcho *st, const int16_t *mic, const int16_t *played, int16_t *heard, int16_t *detect);
+// 學到的回音路徑存到 path（先寫暫存檔再換名）。成功回 0。跟 jv_echo_process 在同一條執行緒呼叫
+int jv_echo_save(JvEcho *st, const char *path);
 void jv_echo_destroy(JvEcho *st);
 
 #ifdef __cplusplus

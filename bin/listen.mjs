@@ -666,6 +666,8 @@ function logFfmpeg(line, name) {
 const MIC_HELPER_BUILD = join(import.meta.dirname, 'build-mic-capture.sh');
 const MIC_HELPER_BUNDLED = join(import.meta.dirname, 'mic-capture');
 const MIC_HELPER = join(STATE_DIR, 'bin', 'mic-capture');
+// 小幫手學會的回音路徑（聲音從喇叭到麥克風怎麼走，不是聲音），一組麥克風＋喇叭一個檔，收音重開時讀回
+const ECHO_STATE_DIR = join(STATE_DIR, 'echo');
 // 小幫手的原始檔（Swift、回音消除、編譯腳本）最後一次改的時間
 function micHelperSourceTime() {
   const echo = join(import.meta.dirname, 'echo');
@@ -702,7 +704,7 @@ function startCapture() {
   detector = splitter.detector;
   carry = Buffer.alloc(0);
   const input = inputFile ? ['-re', '-i', inputFile] : ['-f', 'avfoundation', '-i', ':default'];
-  const child = helper ? spawn(helper, [], { stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
+  const child = helper ? spawn(helper, ['--echo-state', ECHO_STATE_DIR], { stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
     '-hide_banner', '-loglevel', inputFile ? 'error' : 'warning', '-nostdin', ...input,
     '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'pipe:1',
   ], { stdio: ['ignore', 'pipe', 'pipe'] });

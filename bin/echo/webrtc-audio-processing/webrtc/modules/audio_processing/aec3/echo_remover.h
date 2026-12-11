@@ -19,6 +19,7 @@
 #include "modules/audio_processing/aec3/block.h"
 #include "modules/audio_processing/aec3/delay_estimate.h"
 #include "modules/audio_processing/aec3/echo_path_variability.h"
+#include "modules/audio_processing/aec3/fft_data.h"
 #include "modules/audio_processing/aec3/render_buffer.h"
 
 namespace webrtc {
@@ -55,6 +56,11 @@ class EchoRemover {
   // resulting output is anyway not used, for instance when the endpoint is
   // muted.
   virtual void SetCaptureOutputUsage(bool capture_output_used) = 0;
+
+  // Returns and sets the coefficients of the linear echo path filter, so that a
+  // converged echo path can be stored and used from the start next time.
+  virtual const std::vector<std::vector<FftData>>& GetFilter() const = 0;
+  virtual void SetFilter(const std::vector<std::vector<FftData>>& H) = 0;
 };
 
 }  // namespace webrtc

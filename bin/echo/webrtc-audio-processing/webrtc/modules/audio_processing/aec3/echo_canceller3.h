@@ -135,6 +135,17 @@ class EchoCanceller3 : public EchoControl {
     block_processor_->UpdateEchoLeakageStatus(leakage_detected);
   }
 
+  // Returns and sets the coefficients of the linear echo path filter, so that a
+  // converged echo path can be stored and used from the start next time.
+  // Must be called on the capture thread.
+  const std::vector<std::vector<FftData>>& GetFilter() const {
+    return block_processor_->GetFilter();
+  }
+  void SetFilter(const std::vector<std::vector<FftData>>& H) {
+    RTC_DCHECK_RUNS_SERIALIZED(&capture_race_checker_);
+    block_processor_->SetFilter(H);
+  }
+
   // Produces a default configuration for multichannel.
   static EchoCanceller3Config CreateDefaultMultichannelConfig();
 

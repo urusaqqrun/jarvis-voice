@@ -59,6 +59,16 @@ class Subtractor {
   // Exits the initial state.
   void ExitInitialState();
 
+  // Returns the coefficients of the refined adaptive filter (first capture
+  // channel), so that a converged echo path can be stored.
+  const std::vector<std::vector<FftData>>& GetFilter() const {
+    return refined_filters_[0]->GetFilter();
+  }
+
+  // Sets the coefficients of the refined and coarse adaptive filters of all
+  // capture channels, so that a stored echo path is used from the start.
+  void SetFilter(const std::vector<std::vector<FftData>>& H);
+
   // Returns the block-wise frequency responses for the refined adaptive
   // filters.
   const std::vector<std::vector<std::array<float, kFftLengthBy2Plus1>>>&
