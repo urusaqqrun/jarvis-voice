@@ -156,7 +156,7 @@ function cancel(mic, played, { load, save } = {}) {
   return { heard: fromPcm(readFileSync(join(dir, 'heard.raw'))), detect: fromPcm(readFileSync(join(dir, 'detect.raw'))) };
 }
 
-// 你的聲音在 out 裡每 0.1 秒被放大／壓小多少 dB：out 投影到 alone（同一段你的聲音、電腦沒在播時處理出來的，延遲、濾波都一樣）上。
+// 你的聲音在 out 裡每 0.1 秒被放大／壓小多少 dB：out 投影到 alone（同一段你的聲音走同一條處理、只是電腦的聲音沒進麥克風，延遲、濾波都一樣）上。
 // 被壓掉的字在這裡會掉好幾 dB；只看 alone 有聲音（比底噪大）的 0.1 秒
 function keptPerWindow(out, alone, from, to) {
   const kept = [];
@@ -223,22 +223,21 @@ test('回音消除：電腦在播、你沒講話，回音晚 10～150 ms 都扣�
   }
 });
 
-test('回音消除：電腦沒在播，兩路都是麥克風原本的聲音（各頻段、每 0.1 秒有聲音的地方音量都差不到 1 dB）', { skip }, (t) => {
+test('回音消除：電腦沒在播，兩路都是麥克風原本的聲音，一個樣本都不差（回音消除照樣在背景跑）；電腦開始播就換成扣過的，停了 1 秒才換回來', { skip }, (t) => {
   const near = add(speech(8, { seed: 3, f0: 180, rms: 0.06 }), noise(8, { seed: 4, rms: 0.004 }));
-  const both = cancel(near, new Float64Array(near.length));
-  for (const way of ['heard', 'detect']) {
-    const { lag, out } = alignTo(both[way], near, 1, 3);
-    const diff = bands(out, at(1), at(7)).map((v, i) => v - bands(near, at(1), at(7))[i]);
-    // 一開口就照原樣：每 0.1 秒有聲音（比底噪大）的地方都比一次，從第一批開始
-    const windows = [];
-    for (let i = 0; i + at(0.1) <= at(7); i += at(0.1)) {
-      if (rmsOf(near, i, i + at(0.1)) >= 0.02) windows.push(db(rmsOf(out, i, i + at(0.1)), rmsOf(near, i, i + at(0.1))));
-    }
-    const worst = Math.max(...windows.map(Math.abs));
-    t.diagnostic(`${way}：晚 ${lag} 個樣本；各頻段差 ${diff.map((d) => d.toFixed(2)).join(' ')} dB；有聲音的 ${windows.length} 個 0.1 秒最多差 ${worst.toFixed(2)} dB`);
-    assert.ok(diff.every((d) => Math.abs(d) < 1), `${way}：${diff.join(' ')}`);
-    assert.ok(windows.length >= 10 && worst < 1, `${way}：${windows.length} 個 0.1 秒，最多差 ${worst.toFixed(2)} dB`);
-  }
+  const quiet = cancel(near, new Float64Array(near.length));
+  assert.ok(toPcm(quiet.heard).equals(toPcm(near)), '送去轉寫的跟麥克風原本的一樣');
+  assert.ok(toPcm(quiet.detect).equals(toPcm(near)), '斷句用的跟麥克風原本的一樣');
+  // 中間 3～5 秒電腦播了一段：播的時候（和停了之後 1 秒內）是扣過的，之後又是麥克風原本的
+  const played = new Float64Array(at(8));
+  played.set(speech(2, { seed: 12, f0: 120, rms: 0.15 }), at(3));
+  const mic = add(near, throughSpeaker(played, {}));
+  const both = cancel(mic, played);
+  const same = (x, from, to) => toPcm(x.slice(at(from), at(to))).equals(toPcm(mic.slice(at(from), at(to))));
+  t.diagnostic(`沒播：原樣 ${same(both.heard, 0, 3)}；播的時候原樣 ${same(both.heard, 3.1, 5)}；停了 1 秒後原樣 ${same(both.heard, 6.1, 8)}`);
+  assert.ok(same(both.heard, 0, 3) && same(both.detect, 0, 3), '電腦開始播之前是原本的');
+  assert.ok(!same(both.heard, 3.1, 5) && !same(both.detect, 3.1, 5), '播的時候是扣過的');
+  assert.ok(same(both.heard, 6.1, 8) && same(both.detect, 6.1, 8), '停了 1 秒之後又是原本的');
 });
 
 test('回音消除：電腦一直在播（影片的人在講話）、你中間講了一句，影片跟你差不多大、比你大聲都一樣：送去轉寫的你的聲音沒有一個 0.1 秒被壓掉（被吃掉的字會掉 6 dB 以上，平均差不到 1 dB）、比電腦的聲音多大 5 dB 以上；斷句從你開口就開始（晚不到 0.3 秒）、只切出你講的那段', { skip: skip || noSay }, (t) => {
@@ -254,7 +253,8 @@ test('回音消除：電腦一直在播（影片的人在講話）、你中間�
     near.set(scale(said, voice).subarray(0, at(16) - at(7)), at(7));
     const echo = throughSpeaker(played, { rms: loud });
     const both = cancel(add(echo, near, room), played);
-    const alone = cancel(add(near, room), new Float64Array(near.length));
+    // 對照：電腦照樣在播、但聲音沒進麥克風（像戴耳機），你的聲音走同一條處理（電腦沒在播時兩路是麥克風原本的聲音，不能拿來比）
+    const alone = cancel(add(near, room), played);
     const left = both.heard.map((v, i) => v - alone.heard[i]); // 你講話那段扣掉之後，除了你的聲音還剩什麼（電腦的聲音）
     const before = db(rmsOf(near, at(7), at(end)), rmsOf(echo, at(7), at(end)));
     const clarity = db(rmsOf(alone.heard, at(7), at(end)), rmsOf(left, at(7), at(end)));
@@ -294,7 +294,7 @@ test('回音消除：學會的回音路徑存起來，收音重開讀回，一�
   const end = Math.min(14, 5 + said.length / RATE);
   const roomTalk = noise(14, { seed: 11, rms: 0.004 });
   const both = cancel(add(echo, near, roomTalk), next, { load: file });
-  const alone = cancel(add(near, roomTalk), new Float64Array(near.length), { load: file });
+  const alone = cancel(add(near, roomTalk), next, { load: file });
   const kept = keptPerWindow(both.heard, alone.heard, 5, end);
   const mean = (xs) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
   const talkTurns = turnsOf(both.detect);

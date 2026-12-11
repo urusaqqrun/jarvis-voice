@@ -1,5 +1,6 @@
 // 回音消除：WebRTC 的 AudioProcessing（webrtc-audio-processing 2.1）只開回音消除（AEC3），從麥克風扣掉同一時間電腦播的聲音。
-// 不降噪、不自動調音量：電腦沒在播時聲音照原樣，聲紋、斷句門檻不受影響。AEC3 自己估回音晚多少（會跟著變），不用先對得很準。
+// 不降噪、不自動調音量；電腦沒在播時兩路都是麥克風原本的聲音（見 jv_echo_process），聲紋、斷句不受影響。
+// AEC3 自己估回音晚多少（會跟著變），不用先對得很準。
 // AEC3 先用線性濾波估出麥克風裡電腦的聲音、減掉（linear output，16 kHz），再依殘留估計逐頻段壓（一般輸出）。
 // 筆電喇叭邊播邊講時，電腦的聲音在麥克風裡跟人聲差不多大，壓的那一步會連人聲一起壓掉，所以轉寫只用減掉的那一路，壓過的只拿來斷句。
 // 線性濾波從零開始學時，AEC3 只要減掉 3 dB 就拿它估殘留、壓得不夠；放的聲音頻譜很尖時（例如合成語音）它又常暫停學，
@@ -7,8 +8,10 @@
 // 收音重開時讀回，一開始就扣得乾淨（實錄：第一次放聲音被當成講話 9.2 秒 → 0 秒）。
 #include "echo.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -89,10 +92,20 @@ struct JvEcho {
   webrtc::EchoCanceller3 *aec3 = nullptr;
   webrtc::StreamConfig stream{JV_ECHO_RATE, 1};
   int16_t played[JV_ECHO_FRAME];
+  int16_t cleaned[JV_ECHO_FRAME];
   std::array<float, kLinearFrame> linear;
   webrtc::PushResampler<float> up{kLinearFrame, JV_ECHO_FRAME, 1};
   float wide[JV_ECHO_FRAME];
+  int playingFor = 0; // 電腦的聲音還要算「在播」幾個 10 ms（每聽到一次就補滿）
+  bool echoOut = false; // 這 10 ms 輸出扣過的兩路（不是麥克風原本的聲音）
 };
+
+namespace {
+
+constexpr int kPlayingHoldFrames = 100; // 電腦停了 1 秒（喇叭、房間的餘音都散了）才換回麥克風原本的聲音
+constexpr int kPlayingLevel = 3;        // 電腦這 10 ms 有聲音：樣本絕對值最大超過這個（16-bit，約 -80 dBFS）
+
+}  // namespace
 
 extern "C" JvEcho *jv_echo_create(const char *state_path, int *restored) {
   const EchoPath H = ReadEchoPath(state_path);
@@ -117,14 +130,28 @@ extern "C" JvEcho *jv_echo_create(const char *state_path, int *restored) {
   return st;
 }
 
+// 回音消除一直在跑（電腦一開始播就扣得掉），但電腦沒在播（停了 1 秒以上）時兩路都給麥克風原本的聲音、一個樣本都不改：
+// 扣過的聲音就算沒東西可扣也不一樣（AudioProcessing 先濾掉低頻、只到 8 kHz、晚幾毫秒），實測使用者講話的聲音少一半
+// （RMS 0.0195 → 0.0099），30 句裡 21 句斷句切法變了、6 句聲紋變成不像（整句不轉寫）。換的那 10 ms 淡入淡出，不會喀一聲
 extern "C" void jv_echo_process(JvEcho *st, const int16_t *mic, const int16_t *played, int16_t *heard, int16_t *detect) {
+  int peak = 0;
+  for (int i = 0; i < JV_ECHO_FRAME; i++) peak = std::max(peak, std::abs(static_cast<int>(played[i])));
+  st->playingFor = peak > kPlayingLevel ? kPlayingHoldFrames : std::max(0, st->playingFor - 1);
   std::memcpy(st->played, played, sizeof st->played);
   st->apm->ProcessReverseStream(st->played, st->stream, st->stream, st->played);
-  std::memcpy(detect, mic, sizeof st->played);
-  st->apm->ProcessStream(detect, st->stream, st->stream, detect);
+  std::memcpy(st->cleaned, mic, sizeof st->cleaned);
+  st->apm->ProcessStream(st->cleaned, st->stream, st->stream, st->cleaned);
   st->apm->GetLinearAecOutput(rtc::ArrayView<std::array<float, kLinearFrame>>(&st->linear, 1));
   st->up.Resample(webrtc::MonoView<const float>(st->linear.data(), kLinearFrame), webrtc::MonoView<float>(st->wide, JV_ECHO_FRAME));
-  for (int i = 0; i < JV_ECHO_FRAME; i++) heard[i] = toS16(st->wide[i]);
+  const bool wasEcho = st->echoOut;
+  st->echoOut = st->playingFor > 0;
+  for (int i = 0; i < JV_ECHO_FRAME; i++) {
+    const float toEcho = wasEcho == st->echoOut ? (st->echoOut ? 1.f : 0.f)
+                                                 : (st->echoOut ? (i + 1.f) / JV_ECHO_FRAME : 1.f - (i + 1.f) / JV_ECHO_FRAME);
+    const float h = st->wide[i] * 32768.f, d = st->cleaned[i];
+    heard[i] = toEcho == 0.f ? mic[i] : toS16((mic[i] + (h - mic[i]) * toEcho) / 32768.f);
+    detect[i] = toEcho == 0.f ? mic[i] : toS16((mic[i] + (d - mic[i]) * toEcho) / 32768.f);
+  }
 }
 
 extern "C" int jv_echo_save(JvEcho *st, const char *path) {
