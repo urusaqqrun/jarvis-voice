@@ -91,6 +91,7 @@ set_key LSMinimumSystemVersion string 14.0
 set_key CFBundleIconFile string AppIcon
 set_key NSHumanReadableCopyright string "MIT License"
 set_key NSMicrophoneUsageDescription string "JarvisVoice listens to what you say and types it into the app you're using, or operates the app when you give a command."
+set_key NSAudioCaptureUsageDescription string "JarvisVoice uses what your Mac is playing to remove it from the microphone, so videos, music and calls aren't typed as if you said them, and mutes other apps while you speak. This audio is only used on this Mac and is never saved or sent anywhere."
 set_key NSAppleEventsUsageDescription string "JarvisVoice sends Paste (Cmd+V) to put text into the text field."
 # osacompile 給每個 applet 的通用權限說明與舊鍵：用不到的拿掉；圖示換成自己的（有 CFBundleIconName 時系統會用 Assets.car 的那個）
 for key in CFBundleIconName LSRequiresCarbon LSMinimumSystemVersionByArchitecture NSHomeKitUsageDescription NSAppleMusicUsageDescription \
@@ -101,8 +102,8 @@ done
 rm -f "$RES/applet.icns" "$RES/Assets.car"
 # 系統跳權限詢問時的說明照系統語言
 mkdir -p "$RES/en.lproj" "$RES/zh-Hant.lproj"
-printf '"NSMicrophoneUsageDescription" = "JarvisVoice listens to what you say and types it into the app you’re using, or operates the app when you give a command.";\n"NSAppleEventsUsageDescription" = "JarvisVoice sends Paste (Cmd+V) to put text into the text field.";\n' > "$RES/en.lproj/InfoPlist.strings"
-printf '"NSMicrophoneUsageDescription" = "JarvisVoice 要用麥克風聽你講話，轉成文字寫進輸入框，或照你講的操作 app。";\n"NSAppleEventsUsageDescription" = "JarvisVoice 要送出貼上（Cmd+V），把字放進輸入框。";\n' > "$RES/zh-Hant.lproj/InfoPlist.strings"
+printf '"NSMicrophoneUsageDescription" = "JarvisVoice listens to what you say and types it into the app you’re using, or operates the app when you give a command.";\n"NSAppleEventsUsageDescription" = "JarvisVoice sends Paste (Cmd+V) to put text into the text field.";\n"NSAudioCaptureUsageDescription" = "JarvisVoice uses what your Mac is playing to remove it from the microphone, so videos, music and calls aren’t typed as if you said them, and mutes other apps while you speak. This audio is only used on this Mac and is never saved or sent anywhere.";\n' > "$RES/en.lproj/InfoPlist.strings"
+printf '"NSMicrophoneUsageDescription" = "JarvisVoice 要用麥克風聽你講話，轉成文字寫進輸入框，或照你講的操作 app。";\n"NSAppleEventsUsageDescription" = "JarvisVoice 要送出貼上（Cmd+V），把字放進輸入框。";\n"NSAudioCaptureUsageDescription" = "JarvisVoice 要知道這台 Mac 正在播的聲音，把它從麥克風收到的聲音扣掉，影片、音樂、開會的聲音才不會被當成你講的話；你開口時也會先把其他 App 的聲音靜音，講完再恢復。這個聲音只在這台 Mac 上拿來扣掉，不會存下來或送出去。";\n' > "$RES/zh-Hant.lproj/InfoPlist.strings"
 
 say "圖示"
 osascript -l JavaScript "$REPO/app/make-icon.js" "$REPO" "$STAGE/AppIcon.iconset" >/dev/null
@@ -111,7 +112,7 @@ iconutil -c icns -o "$RES/AppIcon.icns" "$STAGE/AppIcon.iconset"
 say "程式與正式相依"
 mkdir -p "$RES/app/app" "$RES/app/node_modules"
 cp "$REPO/app/ui.js" "$REPO/app/onboarding.js" "$RES/app/app/"
-rsync -a --exclude 'mic-capture' "$REPO/bin/" "$RES/app/bin/"
+rsync -a --exclude 'mic-capture' --exclude 'echo' "$REPO/bin/" "$RES/app/bin/"
 rsync -a "$REPO/core/" "$RES/app/core/"
 cp "$REPO/package.json" "$REPO/LICENSE" "$REPO/AI_SETUP.md" "$RES/app/"
 while IFS= read -r dir; do
@@ -121,8 +122,8 @@ while IFS= read -r dir; do
 done < <(cd "$REPO" && npm ls --omit=dev --all --parseable | grep '/node_modules/')
 "$NODE" -e 'require(process.argv[1])' "$RES/app/node_modules/sherpa-onnx-node" || fail "包進去的 sherpa-onnx-node 載入失敗"
 
-say "收音小幫手（swiftc）"
-swiftc -O -target arm64-apple-macos14 "$REPO/bin/mic-capture.swift" -o "$RES/app/bin/mic-capture"
+say "收音小幫手（swiftc，含回音消除）"
+"$REPO/bin/build-mic-capture.sh" "$RES/app/bin/mic-capture" -target arm64-apple-macos14
 
 say "Node $("$NODE" -v)"
 cp "$NODE" "$RES/node"

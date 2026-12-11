@@ -30,7 +30,7 @@
 // --pid <pid> 配 --file：只寫進這個 app（端到端測試的測試視窗），讀它的上下文、它到最前面才貼，不會貼到別的 app。
 
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { createAx } from './ax.mjs';
@@ -451,6 +451,8 @@ function endTurn(turn, how) {
   const loud = `最大音量 ${turnPeak.toFixed(3)}${turnPeak >= 0.99 ? '，爆音' : ''}`;
   turnPeak = 0;
   const audioFile = audioDebug.turn(turnAudio, { verdict: verdict.verdict ?? (verdict.pass ? 'pass' : 'other'), sec });
+  // 是你講的：這段話講完（停 segmentPauseMs）才恢復其他 App 的聲音；不是你（別人、影片沒扣乾淨的）馬上恢復
+  mutePlayback(false, verdict.pass ? config.ai.segmentPauseMs : 0);
   if (verdict.pass) {
     log(`${how} ${sec.toFixed(1)} 秒（${loud}），送去轉寫${audioFile ? `（音檔 ${audioFile}）` : ''}`);
     queueTurn();
@@ -503,8 +505,20 @@ function judgeTurn(sec, v = null) {
   return r;
 }
 
-// 開口了：先讀上下文、接好連線；講到一半的提早整理作廢（等整段講完一起整理）
+// 你開口時請收音小幫手把其他 App 的聲音靜音（電腦這一秒內在播才會），講完再恢復：你的聲音不用跟影片搶，
+// 扣電腦聲音時也不會把你的字一起壓掉。ffmpeg 收音沒有這個（stdin 沒接）
+let unmuteTimer = null;
+function mutePlayback(on, afterMs = 0) {
+  clearTimeout(unmuteTimer);
+  unmuteTimer = null;
+  const send = (line) => { if (ffmpeg?.stdin?.writable) ffmpeg.stdin.write(`${line}\n`); };
+  if (on) send('mute');
+  else unmuteTimer = setTimeout(() => { unmuteTimer = null; send('unmute'); }, afterMs);
+}
+
+// 開口了：先把其他 App 的聲音靜音、讀上下文、接好連線；講到一半的提早整理作廢（等整段講完一起整理）
 function speechStarted() {
+  mutePlayback(true);
   currentTurn += 1;
   turnAudio = [];
   turnAudioBytes = 0;
@@ -643,23 +657,29 @@ function logFfmpeg(line, name) {
   ffmpegNotes.set(key, note);
 }
 
-// 收麥克風用原生小幫手（bin/mic-capture.swift，AVAudioEngine）：ffmpeg 的 avfoundation 會掉約一成聲音
-// （10/25 實測 20 秒只交出 17.9 秒，小幫手 20.0 秒），講話中間少一截、句尾變「……」。
+// 收麥克風用原生小幫手（bin/mic-capture.swift，Core Audio）：ffmpeg 的 avfoundation 會掉約一成聲音
+// （10/25 實測 20 秒只交出 17.9 秒，小幫手 20.0 秒），講話中間少一截、句尾變「……」。小幫手也把電腦正在播的聲音從麥克風扣掉（bin/echo）。
 // 下載的 .app（app/package.sh 打的）帶著編好、簽好章的小幫手，放在原始檔旁邊，直接用；
-// 用 install.sh 裝的第一次用 swiftc 編到 <狀態資料夾>/bin/mic-capture（原始檔改了會重編）。沒有 swiftc、編不過或開不起來就照舊用 ffmpeg。
-const MIC_HELPER_SRC = join(import.meta.dirname, 'mic-capture.swift');
+// 用 install.sh 裝的第一次用 bin/build-mic-capture.sh 編到 <狀態資料夾>/bin/mic-capture（原始檔改了會重編）。沒有 swiftc、編不過或開不起來就照舊用 ffmpeg。
+const MIC_HELPER_BUILD = join(import.meta.dirname, 'build-mic-capture.sh');
 const MIC_HELPER_BUNDLED = join(import.meta.dirname, 'mic-capture');
 const MIC_HELPER = join(STATE_DIR, 'bin', 'mic-capture');
+// 小幫手的原始檔（Swift、回音消除、編譯腳本）最後一次改的時間
+function micHelperSourceTime() {
+  const echo = join(import.meta.dirname, 'echo');
+  const sources = [join(import.meta.dirname, 'mic-capture.swift'), MIC_HELPER_BUILD, ...readdirSync(echo, { recursive: true }).map((f) => join(echo, f))];
+  return Math.max(...sources.map((f) => statSync(f).mtimeMs));
+}
 let micHelperBroken = false; // 這次執行開不起來過：之後都用 ffmpeg
 function micHelper() {
   if (micHelperBroken || process.env.VOICE_DICTATION_FFMPEG_CAPTURE) return null;
   if (existsSync(MIC_HELPER_BUNDLED)) return MIC_HELPER_BUNDLED;
   try {
-    if (existsSync(MIC_HELPER) && statSync(MIC_HELPER).mtimeMs >= statSync(MIC_HELPER_SRC).mtimeMs) return MIC_HELPER;
-    log('編譯原生收音小幫手（第一次約 10 秒）');
+    if (existsSync(MIC_HELPER) && statSync(MIC_HELPER).mtimeMs >= micHelperSourceTime()) return MIC_HELPER;
+    log('編譯原生收音小幫手（含回音消除，第一次約一分鐘內）');
     mkdirSync(join(STATE_DIR, 'bin'), { recursive: true });
     const tmp = `${MIC_HELPER}.${process.pid}`;
-    execFileSync('/usr/bin/swiftc', ['-O', MIC_HELPER_SRC, '-o', tmp], { stdio: 'ignore', timeout: 180_000 });
+    execFileSync(MIC_HELPER_BUILD, [tmp], { stdio: 'ignore', timeout: 300_000 });
     renameSync(tmp, MIC_HELPER);
     return MIC_HELPER;
   } catch (err) {
@@ -680,12 +700,13 @@ function startCapture() {
   detector = splitter.detector;
   carry = Buffer.alloc(0);
   const input = inputFile ? ['-re', '-i', inputFile] : ['-f', 'avfoundation', '-i', ':default'];
-  const child = helper ? spawn(helper, [], { stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
+  const child = helper ? spawn(helper, [], { stdio: ['pipe', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
     '-hide_banner', '-loglevel', inputFile ? 'error' : 'warning', '-nostdin', ...input,
     '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'pipe:1',
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
   captureName = name;
   ffmpeg = child;
+  child.stdin?.on('error', () => { /* 小幫手已經結束 */ });
   let errText = '';
   let gotAudio = false;
   child.stderr.on('data', (d) => {
@@ -739,7 +760,9 @@ function startCapture() {
 function stopCapture() {
   const child = ffmpeg;
   ffmpeg = null;
-  try { child?.kill('SIGKILL'); } catch { /* 已經結束 */ }
+  // 先請它結束（收音小幫手會把借來的錄音裝置、電腦聲音的 tap 還給系統），1 秒還沒結束才強制砍掉
+  try { child?.kill('SIGTERM'); } catch { /* 已經結束 */ }
+  if (child) setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已經結束 */ } }, 1000).unref();
   finishTurn();
   audioDebug.flush();
 }
