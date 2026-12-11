@@ -39,10 +39,11 @@ function speak(name, text, volume = 1) {
   return wav;
 }
 
-async function waitEditable(pid) {
+// 測試視窗開好了（editable：游標在文字框裡、可以寫）
+async function waitEditable(pid, editable = true) {
   for (let i = 0; i < 40; i += 1) {
     const ctx = await ax.call('context', { pid }).catch(() => null);
-    if (ctx?.field?.editable) return ctx;
+    if (ctx && (!editable || ctx.field?.editable)) return ctx;
     await new Promise((r) => setTimeout(r, 150));
   }
   return null;
@@ -59,12 +60,13 @@ async function waitIdle(ms, limitMs = 120_000) {
 // 開一個空的測試視窗放到最前面，用音檔跑一次 listen.mjs（只寫進這個測試視窗），回傳 listen 的事件、log、視窗裡的字，
 // 以及中間有沒有人動了鍵盤滑鼠（有的話這次不算）
 // blur：切完句（開口時讀過游標、確定在框裡）才把測試視窗的焦點從文字框拿掉，模擬講完前點到別的地方
-async function dictate(wav, { blur = false } = {}) {
+// unfocused：一開始焦點就不在文字框（游標不在輸入框，講完要自己找框貼）
+async function dictate(wav, { blur = false, unfocused = false } = {}) {
   const blurFile = join(work, `blur-${Date.now()}`);
-  const win = spawn('/usr/bin/osascript', ['-l', 'JavaScript', join(ROOT, 'tests', 'fixtures', 'test-window.js'), '--empty',
+  const win = spawn('/usr/bin/osascript', ['-l', 'JavaScript', join(ROOT, 'tests', 'fixtures', 'test-window.js'), '--empty', ...(unfocused ? ['--focus-none'] : []),
     ...(blur ? ['--blur-on', blurFile] : [])], { stdio: 'ignore' });
   try {
-    assert.ok(await waitEditable(win.pid), '測試視窗的文字框要能寫');
+    assert.ok(await waitEditable(win.pid, !unfocused), '測試視窗的文字框要能寫');
     assert.ok(await holdFront(win.pid), '測試視窗要到最前面');
     // 每 100 ms 看一次最後一次鍵盤滑鼠動作是什麼時候；寫草稿、貼上時程式自己按的 Cmd+V 也算一次，要扣掉
     const started = Date.now();
@@ -104,6 +106,7 @@ async function dictate(wav, { blur = false } = {}) {
 const CASES = [
   { name: 'blur', say: '我們明天下午四點開會，記得帶筆電。', blur: true, expect: [/四點/, /開會/] },
   { name: 'normal', say: '我們明天下午四點開會，記得帶筆電。', live: true, expect: [/四點/, /開會/, /筆電/] },
+  { name: 'nofocus', say: '我們明天下午四點開會，記得帶筆電。', unfocused: true, expect: [/四點/, /開會/] },
   { name: 'hello', say: '哈囉，哈囉，哈囉。', expect: [/哈囉[^哈]*哈囉/] },
   { name: 'test', say: '測試，測試，測試。', expect: [/測試[^測]*測試/] },
   { name: 'short', say: '好', expect: [/好/] },
@@ -131,7 +134,7 @@ test('真的講話：念出來的句子一路轉寫、整理，貼進測試視�
       let run = null;
       for (let attempt = 0; attempt < 3 && (!run || run.touched); attempt += 1) {
         assert.ok(await waitIdle(3000), '等了兩分鐘鍵盤滑鼠都沒停');
-        run = await dictate(wav, { blur: c.blur });
+        run = await dictate(wav, { blur: c.blur, unfocused: c.unfocused });
         if (run.touched) t.diagnostic(`${c.name}：中間有人動了鍵盤滑鼠，這次不算，重跑`);
       }
       assert.ok(!run.touched, `${c.name}：試了三次中間都有人動鍵盤滑鼠`);
@@ -143,18 +146,22 @@ test('真的講話：念出來的句子一路轉寫、整理，貼進測試視�
       if (pastedEvent?.latencyMs) latencies.push(pastedEvent.latencyMs);
       t.diagnostic(`${c.name}：念「${c.say}」→ 轉寫「${raw}」→ 視窗裡「${value}」${speed ? `；${speed}` : ''}`);
       const bad = [...c.expect.filter((re) => !re.test(value)).map((re) => `少了 ${re}`), ...(c.reject ?? []).filter((re) => re.test(value)).map((re) => `不該有 ${re}`)];
-      // 字先進框，整理好才換（blur：切完句游標離開框，寫準的字時對焦回原本的框）；換了字，視窗裡就是換好的
+      // 字先進框，整理好才換（blur：切完句游標離開框，寫準的字時對焦回原本的框）；換了字，視窗裡就是換好的。
+      // 游標不在輸入框（unfocused）不先寫草稿，整理好自己找框貼
       const draftAt = events.findIndex((e) => e.type === 'draft');
-      if (draftAt < 0 || draftAt > events.indexOf(pastedEvent)) bad.push('草稿要比換字早');
+      if (!c.unfocused && (draftAt < 0 || draftAt > events.indexOf(pastedEvent))) bad.push('草稿要比換字早');
       // 講話中就打進框：比這句準的字回來還早
       const liveAt = events.findIndex((e) => e.type === 'live');
       if (c.live && (liveAt < 0 || liveAt > draftAt)) bad.push('講話中就要打進框');
       if (c.live) t.diagnostic(`${c.name}：講話中打進框 ${events.filter((e) => e.type === 'live').map((e) => `「${e.text}」`).join('')}`);
-      if (c.live) t.diagnostic(`${c.name}：小框與打進框的順序 ${events.filter((e) => e.type === 'bubble' || e.type === 'live').map((e) => (e.type === 'live' ? `[打進框「${e.text}」]` : `${e.state}${e.title ? `「${e.title}」` : ''}`)).join(' → ')}`);
-      // 字開始打進框，小框就收起來（框裡看得到），講完才出「整理中」
-      const typedFrom = events.findIndex((e) => e.type === 'live');
-      const afterTyped = typedFrom < 0 ? null : events.slice(typedFrom + 1).find((e) => e.type === 'bubble');
-      if (c.live && afterTyped?.state === 'hearing') bad.push(`字打進框之後小框還在：${afterTyped.title}`);
+      if (c.live || c.unfocused) t.diagnostic(`${c.name}：小框與打進框的順序 ${events.filter((e) => e.type === 'bubble' || e.type === 'live').map((e) => (e.type === 'live' ? `[打進框「${e.text}」]` : `${e.state}${e.title ? `「${e.title}」` : ''}`)).join(' → ')}`);
+      // 游標在輸入框：字直接出現在框裡，從開口到寫好都不跳小框（小框只寫畫面上看不到的事；blur 是講完前點到別處，會自己找框貼）
+      const shownBubbles = events.filter((e) => e.type === 'bubble' && e.state !== 'hide');
+      if (!c.blur && !c.unfocused && shownBubbles.length) bad.push(`游標在框裡還跳小框：${shownBubbles.map((e) => e.title).join('、')}`);
+      // 游標不在輸入框：自己找框貼，畫面上看不到寫去哪，小框寫「整理中」和原稿、接著「已貼上」
+      if (c.unfocused && !(shownBubbles.some((e) => e.state === 'working' && e.body) && shownBubbles.some((e) => e.state === 'pasted'))) {
+        bad.push(`游標不在框裡要寫整理中（附原稿）、已貼上：${shownBubbles.map((e) => `${e.state}「${e.body ?? ''}」`).join('、')}`);
+      }
       if (bad.length) failures.push(`${c.name}（視窗裡「${value}」）：${bad.join('、')}\n${log.trim().split('\n').slice(-8).join('\n')}`);
     }
   } finally {

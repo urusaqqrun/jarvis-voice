@@ -18,7 +18,8 @@
 //   - 字先進輸入框（規則在核心 core/draft.mjs）：講話中就把本機預覽認到的字打進游標所在的輸入框（speed.live），只往後加字不改前面的，
 //     AI 整理好再把那段一次換掉（預覽少一截或沒有預覽的句子，準的轉寫回來先寫，speed.draft）；想送就直接送，不用等。已經送出、自己改過、游標移走、換了 app 就不再改。
 //     游標不在輸入框、選取了字、開頭講「指令」時不先寫，照原本整理好才寫。
-//   - 游標旁的小框（app/ui.js）：寫聽到、還沒進輸入框的字（本機 SenseVoice 預覽）；講話中字都已經打進框就不出小框，講完寫整理中、已整理。指令、出錯照舊。
+//   - 游標旁的小框（app/ui.js）只寫畫面上看不到的事：游標不在輸入框時這段寫到哪（整理中＋原稿 → 已貼上）、語音指令做到哪、
+//     找不到地方寫、出錯。講話中、別人的聲音、游標在框裡（字在框裡看得到）都不出。
 //   每次貼上 log 記一行「速度：講完到貼上 X 秒（字回來、整理好、貼上各花多少）」（只記 log，小框不顯示秒數）。
 //
 // 轉寫引擎看設定檔（bin/config.mjs）：local 本機 SenseVoice、openai 自己的 key（預設 gpt-transcribe 一般轉寫，
@@ -51,7 +52,7 @@ import { createVocabAuto } from './vocab-auto.mjs';
 import { finishText, isSpeech, withSpacing } from './text.mjs';
 // 一段話講完之後怎麼處理、幾句合成一段、小框的階段：都在核心（網頁版、平行沙盒同一份），這裡只接 Mac 的接頭
 import { judgeInField, judgeUtterance, pickTarget, planOutput } from '../core/flow.mjs';
-import { createSegmenter, heardText, speechBubble } from '../core/segment.mjs';
+import { createSegmenter, speechBubble } from '../core/segment.mjs';
 import { createDraftWriter } from '../core/draft.mjs';
 import { bubbleContent, stepText } from '../core/bubble.mjs';
 import { runAgent } from '../core/agent.mjs';
@@ -145,12 +146,12 @@ const ZH = /^zh/i.test(LANG);
 let bubbleKey = '';
 let lastAnchor = null;
 const bubbleOn = () => config.speed.bubble && (appMode || !!process.env.VOICE_DICTATION_HUD);
-function bubble(state, { text = '', detail = '', speaker = '' } = {}) {
+function bubble(state, { text = '', detail = '' } = {}) {
   if (!bubbleOn()) return;
-  const key = `${state}|${text}|${detail}|${speaker}|${JSON.stringify(lastAnchor)}`;
+  const key = `${state}|${text}|${detail}|${JSON.stringify(lastAnchor)}`;
   if (key === bubbleKey) return;
   bubbleKey = key;
-  const content = state === 'hide' ? null : bubbleContent({ state, text, detail, speaker }, ZH ? 'zh' : 'en');
+  const content = state === 'hide' ? null : bubbleContent({ state, text, detail }, ZH ? 'zh' : 'en');
   emit({ type: 'bubble', state, ...(content ?? {}), at: lastAnchor });
 }
 
@@ -460,12 +461,12 @@ function endTurn(turn, how) {
   } else {
     stageAudio();
     engine.skip?.();
-    // 小框寫「別人在講話，這句不轉寫」，附上本機預覽聽到的字（看得到擋了什麼）
+    // 別人的聲音不跳小框；log 記下本機預覽聽到的字（看得到擋了什麼）
     const heard = previews.get(currentTurn) ?? '';
     if (audioFile) log(`擋掉的這句：音檔 ${audioFile}，本機預覽聽到「${heard}」`);
     finishedPreview(currentTurn);
     void drafts.drop(currentTurn);
-    showHeard(heard);
+    showHeard();
   }
   turnAudio = [];
   turnAudioBytes = 0;
@@ -485,12 +486,8 @@ function startVoiceprint() {
   voiceprint = enabled ? createVoiceprintFilter({
     model: join(STATE_DIR, 'models', 'speaker', VOICEPRINT_MODEL), file: VOICEPRINT_FILE, threshold, minSeconds, shortThreshold, log,
   }) : null;
-  lastSpeaker = '';
   if (voiceprint) log(voiceprint.enrolled() ? '只聽你的聲音：開（聲紋已錄好）' : '只聽你的聲音：開，從你講的話在背景學你的聲音（學好之前照常轉寫）');
 }
-
-// 小框的小標籤寫是誰講的：最後一句比過聲紋的結果（mine 你說的、short 短句；聲紋還在背景學的時候不標）
-let lastSpeaker = '';
 
 // 這句是不是使用者講的：還在錄樣本、太短、像使用者都放行；不像就不轉寫。v：停 0.4 秒時算好的聲紋
 function judgeTurn(sec, v = null) {
@@ -502,7 +499,6 @@ function judgeTurn(sec, v = null) {
     announceSettings();
   } else if (r.verdict === 'other') log(`聲紋不像你（相似度 ${r.score.toFixed(2)}，${sec.toFixed(1)} 秒，${r.ms} ms）：這句不轉寫`);
   else if (r.score !== null) log(`聲紋：${r.verdict === 'short' ? '短句，是你' : '是你'}（相似度 ${r.score.toFixed(2)}，${r.ms} ms）`);
-  if (r.pass) lastSpeaker = r.verdict === 'enrolled' ? 'mine' : r.verdict === 'enrolling' ? '' : r.verdict;
   return r;
 }
 
@@ -574,31 +570,15 @@ function finishedPreview(turnNo) {
   return upTo;
 }
 
-// 小框顯示目前聽到的：寫什麼由核心 speechBubble 決定（網頁版同一個）。Mac 不開 confirmedOnly：一開口就跟著出字，
-// 講完比過聲紋才標「你說的」，別人講的說「別人在講話」（附上聽到的字）。ignored：剛切完的這句聲紋不像你時，本機預覽聽到的字
-// 游標在框裡（寫了草稿、正在邊講邊打，或游標在框裡等著打）：已經打進框的句子不再寫一次，還沒進框的（講不到 1 秒、聲紋還沒比夠、
-// 預覽還沒打上去）寫在小框，講話中一定看得到聽到的字（11/08 使用者：講到一半變成「聽著」，不知道有沒有聽到）；
-// 字都在框裡就不出小框。游標不在框裡照舊寫這段聽到的全部
-function showHeard(ignored) {
+// 游標在輸入框：字會出現在框裡（邊講邊打、草稿，或整理好直接貼進去），看得到，小框不用寫
+const cursorInField = () => fieldEditable || drafts.typing();
+
+// 小框只寫畫面上看不到的事（見 core/bubble.mjs）：講話中、別人的聲音都不跳；
+// 游標不在輸入框時，停下來整理的原稿寫在小框（等一下會自己找框貼）。寫什麼由核心 speechBubble 決定（網頁版同一個）
+function showHeard() {
   if (state !== 'listening') return;
-  const inField = drafts.typing() || (liveOn() && fieldEditable);
-  const parts = inField ? [] : segmenter.parts();
-  const pending = [...previews].filter(([turn]) => !(inField && drafts.shows(turn))).map(([, text]) => text);
-  const shown = speechBubble({
-    heard: heardText(parts),
-    live: heardText(parts, pending),
-    working: segmenter.working() || '',
-    speaking: detector.speaking,
-    // 聲紋還在背景學的時候不標是誰講的（core/voiceprint.mjs：沒有建立聲紋這一步）
-    speaker: voiceprint?.enrolled() ? lastSpeaker : '',
-    ignored,
-  });
-  // 講話中聽到的字都已經打進框（邊講邊打）：框裡看得到，不出小框
-  const typedAll = shown?.state === 'hearing' && !shown.text && inField && drafts.shows(currentTurn);
-  if (shown && !typedAll) {
-    const text = shown.state === 'working' && inField ? '' : shown.text;
-    bubble(shown.state, { text, speaker: shown.speaker });
-  }
+  const shown = speechBubble({ working: cursorInField() ? '' : segmenter.working() || '', speaking: detector.speaking, hearing: false });
+  if (shown) bubble(shown.state, { text: shown.text });
   else if (!outputQueue.length && !outputBusy) bubble('hide');
 }
 
@@ -785,7 +765,7 @@ const segmenter = createSegmenter({
     const draft = drafts.current();
     return frontNow().then((front) => prepare(raw, front, signal, draft));
   },
-  onWorking: (raw) => bubble('working', { text: drafts.current() ? '' : raw }),
+  onWorking: (raw) => { if (!cursorInField()) bubble('working', { text: raw }); },
   onSegment: ({ raw, heard, prepared, earlyPolish }) => enqueueOutput({ kind: 'segment', raw, heard, prepared, earlyPolish, draft: drafts.close() }),
   log,
 });
@@ -1176,10 +1156,8 @@ async function deliverDraft(item, front) {
     bubble('hide');
     return '';
   }
-  if (!item.prepared) {
-    bubble('working');
-    item.prepared = prepare(raw, front, undefined, draft);
-  }
+  // 草稿已經在框裡：整理中、換好了框裡都看得到，不出小框
+  if (!item.prepared) item.prepared = prepare(raw, front, undefined, draft);
   const prep = await item.prepared;
   const ctx = prep?.ctx ?? null;
   const plan = planOutput({ raw, result: prep?.result ?? null });
@@ -1224,7 +1202,7 @@ async function deliverDraft(item, front) {
   noteWritten({
     item, prep, ctx, front, text, raw, result, handle: draft.where.handle, startAt, doneAt,
     message: replaced ? `已換成整理後的字：${text}` : `整理後字一樣，不用換：${text}`,
-    shown: replaced ? 'polished' : 'hide',
+    shown: 'hide',
     extra: { replaced },
   });
   return '';
@@ -1239,9 +1217,10 @@ async function deliver(item, front) {
   }
   if (item.draft) return deliverDraft(item, front);
   const raw = item.kind === 'segment' ? item.raw : item.text;
-  // 一段：提早整理好的（或上次整理好、只是當時寫不進去的）直接用，不再問一次 AI
+  // 一段：提早整理好的（或上次整理好、只是當時寫不進去的）直接用，不再問一次 AI。
+  // 游標不在輸入框：小框寫「整理中」和這段原稿（等一下會自己找框貼，畫面上看不到寫去哪）
   if (item.kind === 'segment' && !item.prepared) {
-    bubble('working', { text: raw });
+    if (!cursorInField()) bubble('working', { text: raw });
     item.prepared = prepare(raw, front);
   }
   const prep = item.kind === 'segment' ? await item.prepared : null;
@@ -1264,11 +1243,14 @@ async function deliver(item, front) {
   }
   if (plan.kind !== 'write') return actOnPlan(plan, raw, front, ctx);
   const result = plan.result ?? null;
+  // 自己找框貼（游標不在輸入框）：貼好在小框說「已貼上」；游標原本就在框裡，字出現在框裡就看得到
+  let refocused = false;
   if (!inField) {
     const chosen = config.autoFocus ? await (pick ?? pickField(front.pid, plan.text, ctx)) : null;
     if (!chosen) return skipNoField(raw, ctx.field.role);
     await focusField(chosen);
     ctx = await readContext(front, { screen: false });
+    refocused = true;
   }
   const text = withSpacing(plan.text);
   writeLast(plan.text);
@@ -1289,6 +1271,7 @@ async function deliver(item, front) {
       await focusField(chosen);
       ctx = await readContext(front, { screen: false });
       pasted = await axCall('paste', { pid: front.pid, text, ask: !askedAccessibility }, 6000);
+      refocused = true;
     }
   }
   const pastedAt = Date.now();
@@ -1315,7 +1298,7 @@ async function deliver(item, front) {
     return '';
   }
   hudWrite('pasted');
-  noteWritten({ item, prep, ctx, front, text, raw, result, handle: pasted.handle, startAt: pasteStartAt, doneAt: pastedAt, message: `已貼上：${text}`, shown: 'pasted' });
+  noteWritten({ item, prep, ctx, front, text, raw, result, handle: pasted.handle, startAt: pasteStartAt, doneAt: pastedAt, message: `已貼上：${text}`, shown: refocused ? 'pasted' : 'hide' });
   return '';
 }
 
@@ -1393,7 +1376,6 @@ async function tick() {
     if (voiceprint) {
       voiceprint.reset();
       log('重錄聲紋：從你接下來講的話錄樣本（約 10 秒，照常轉寫）');
-      lastSpeaker = '';
       announceSettings();
     }
   }

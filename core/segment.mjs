@@ -119,11 +119,13 @@ export function heardText(parts = [], previews = []) {
 //   heard：這一段轉好的字（過了聲紋才轉，就是確認是使用者講的）；live：再加上還在講、還在轉的那幾句預覽；
 //   working：停一下先整理的原稿；speaking：正在講；speaker：聲紋標籤（mine、short；聲紋還在背景學就給空的）；
 //   ignored：剛切完的這句聲紋不像使用者時給本機預覽聽到的字（沒擋就不給）；lastMine：最近比過聲紋的那句是使用者的。
-//   confirmedOnly 不開（Mac 小程式、CubeLV 按著講）：一開口就跟著出字，講完才標是誰講的；別人講的說「別人在講話」。
+//   confirmedOnly 不開（CubeLV 按著講）：一開口就跟著出字，講完才標是誰講的；別人講的說「別人在講話」。
 //   confirmedOnly 開（CubeLV 一直聽，2026-10-27 使用者：一直跳「聽到」很煩，確認是我的才跳）：這段有句子轉好才出來，
 //     接著講的那句，上一句是你的才帶預覽；別人講的不跳。
+//   hearing 關（Mac 小程式：小框只寫畫面上看不到的事，見 core/bubble.mjs）：講話中、別人的聲音都不跳，只有停下來整理的原稿。
 //   回傳 { state: 'working' | 'hearing' | 'ignored', text, speaker }，null 就不顯示「聽到」（正在顯示就收）。
-export function speechBubble({ heard = '', live = '', working = '', speaking = false, speaker = '', ignored, lastMine = false, confirmedOnly = false } = {}) {
+export function speechBubble({ heard = '', live = '', working = '', speaking = false, speaker = '', ignored, lastMine = false, confirmedOnly = false, hearing = true } = {}) {
+  if (!hearing) return working && !speaking ? { state: 'working', text: working, speaker: '' } : null;
   if (ignored !== undefined && !confirmedOnly) return { state: 'ignored', text: ignored, speaker: '' };
   if (working && !speaking) return { state: 'working', text: working, speaker: '' };
   if (confirmedOnly) {

@@ -136,7 +136,7 @@ test('幾句合成一段：停滿 pauseMs 才交出去；提早整理好、停�
   assert.equal(late.length, 2);
 });
 
-test('講話中的小框（Mac、CubeLV 同一個 speechBubble）：預設一開口就跟著出字；confirmedOnly（CubeLV 一直聽）確認是你講的才跳', () => {
+test('講話中的小框（Mac、CubeLV 同一個 speechBubble）：預設一開口就跟著出字；confirmedOnly（CubeLV 一直聽）確認是你講的才跳；hearing 關（Mac）講話中都不跳', () => {
   const b = core.speechBubble;
   // 預設：一開口就出，預覽跟著跑；講話中不標是誰，講完才標；停一下先整理照常出
   assert.deepEqual(b({ heard: '', live: '', speaking: true }), { state: 'hearing', text: '', speaker: '' });
@@ -155,6 +155,13 @@ test('講話中的小框（Mac、CubeLV 同一個 speechBubble）：預設一開
   assert.deepEqual(only({ heard: '打開台積電', live: '打開台積電的個股資訊頁', lastMine: true, speaking: true, speaker: 'mine' }), { state: 'hearing', text: '打開台積電的個股資訊頁', speaker: 'mine' });
   assert.deepEqual(only({ heard: '打開台積電', live: '打開台積電今天晚餐吃什麼', lastMine: false, speaking: true }), { state: 'hearing', text: '打開台積電', speaker: '' });
   assert.deepEqual(only({ heard: '打開市集', working: '打開市集', speaking: false }), { state: 'working', text: '打開市集', speaker: '' });
+  // hearing 關（Mac）：講話中、別人講的、轉好的字都不跳，只有停下來整理的原稿（Mac 只在游標不在輸入框時給）
+  const quiet = (input) => b({ ...input, hearing: false });
+  assert.equal(quiet({ heard: '', live: '打開台積', speaking: true }), null);
+  assert.equal(quiet({ heard: '打開台積電', live: '打開台積電的個股', speaking: false, speaker: 'mine' }), null);
+  assert.equal(quiet({ ignored: '今天晚餐吃什麼', speaking: false }), null);
+  assert.equal(quiet({ working: '打開市集', speaking: true }), null);
+  assert.deepEqual(quiet({ heard: '打開市集', working: '打開市集', speaking: false }), { state: 'working', text: '打開市集', speaker: '' });
 });
 
 test('小框：每個階段的標題、內文、顏色、停多久；三種語言；聲紋還在背景學不標也不說還要講多久；太長只留最後的字', () => {
