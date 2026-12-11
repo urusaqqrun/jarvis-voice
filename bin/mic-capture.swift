@@ -91,14 +91,14 @@ final class Resampler {
   }
 }
 
-// ---- 電腦播完一段就記一行：播多久、麥克風收到的聲音扣掉多少 dB、回音晚多少 ----
+// ---- 電腦播完一段就記一行：播多久、麥克風收到多大、扣掉後剩多大（跟電腦沒在播時的底噪比）、回音晚多少 ----
 
 final class EchoReport {
   private var samples = 0
   private var window = (mic: 0.0, played: 0.0, out: 0.0) // 這 0.1 秒的平方和
-  private var total = (mic: 0.0, out: 0.0) // 這段電腦在播的時候的平方和
-  private var playedWindows = 0
-  private var quietWindows = 0
+  private var playing = (windows: 0, mic: 0.0, out: 0.0) // 這段電腦在播的時候：幾個 0.1 秒、平方和
+  private var stoppedFor = 0 // 電腦停了幾個 0.1 秒
+  private var floors: [Double] = [] // 電腦沒在播時，最近 100 個 0.1 秒扣掉後的音量（取第 10 百分位當底噪）
 
   func add(mic: UnsafePointer<Int16>, played: UnsafePointer<Int16>, out: UnsafePointer<Int16>, count: Int, delayMs: () -> Int32) {
     for i in 0..<count {
@@ -110,22 +110,25 @@ final class EchoReport {
       window.out += o * o
     }
     samples += count
-    if samples < Int(JV_ECHO_RATE) / 10 { return }
-    let playing = (window.played / Double(samples)).squareRoot() >= 0.003
-    if playing {
-      playedWindows += 1
-      quietWindows = 0
-      total.mic += window.mic
-      total.out += window.out
-    } else if playedWindows > 0 {
-      quietWindows += 1
-      // 停了 2 秒算這段播完
-      if quietWindows >= 20 {
-        let down = 10 * log10(max(total.mic, 1e-12) / max(total.out, 1e-12))
-        say(String(format: "電腦播了 %.1f 秒：麥克風收到的聲音扣掉 %.1f dB，回音晚 %d ms", Double(playedWindows) / 10, down, delayMs()))
-        playedWindows = 0
-        quietWindows = 0
-        total = (0, 0)
+    let size = Int(JV_ECHO_RATE) / 10
+    if samples < size { return }
+    if (window.played / Double(samples)).squareRoot() >= 0.003 {
+      playing = (playing.windows + 1, playing.mic + window.mic, playing.out + window.out)
+      stoppedFor = 0
+    } else {
+      floors.append((window.out / Double(samples)).squareRoot())
+      if floors.count > 100 { floors.removeFirst() }
+      if playing.windows > 0 {
+        stoppedFor += 1
+        // 停了 2 秒算這段播完
+        if stoppedFor >= 20 {
+          let total = Double(playing.windows * size)
+          let floor = floors.sorted()[floors.count / 10]
+          say(String(format: "電腦播了 %.1f 秒：麥克風收到 RMS %.4f，扣掉後 %.4f（電腦沒在播時 %.4f），回音晚 %d ms",
+                     Double(playing.windows) / 10, (playing.mic / total).squareRoot(), (playing.out / total).squareRoot(), floor, delayMs()))
+          playing = (0, 0, 0)
+          stoppedFor = 0
+        }
       }
     }
     samples = 0

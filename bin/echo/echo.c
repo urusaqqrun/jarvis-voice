@@ -1,5 +1,6 @@
 // 回音消除：SpeexDSP 的 MDF 先用電腦播的聲音估出麥克風裡的回音扣掉，preprocess 再把扣不乾淨的殘留壓下去。
-// preprocess 只拿來壓殘留回音：不降噪（noise suppress 0 dB）、不自動調音量、不去殘響，電腦沒在播時聲音照原樣，聲紋、斷句門檻不受影響。
+// preprocess 只拿來壓殘留回音：不降噪（noise suppress 0 dB）、不自動調音量、不去殘響（VAD 預設就關），電腦沒在播時聲音照原樣，
+// 聲紋、斷句門檻不受影響。
 #include "echo.h"
 
 #include <stdlib.h>
@@ -30,7 +31,6 @@ JvEcho *jv_echo_create(void) {
   speex_preprocess_ctl(st->pre, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &noSuppress);
   speex_preprocess_ctl(st->pre, SPEEX_PREPROCESS_SET_AGC, &off);
   speex_preprocess_ctl(st->pre, SPEEX_PREPROCESS_SET_DEREVERB, &off);
-  speex_preprocess_ctl(st->pre, SPEEX_PREPROCESS_SET_VAD, &off);
   speex_preprocess_ctl(st->pre, SPEEX_PREPROCESS_SET_ECHO_STATE, st->echo);
   return st;
 }
