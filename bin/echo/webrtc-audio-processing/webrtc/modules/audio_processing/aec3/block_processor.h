@@ -79,6 +79,11 @@ class BlockProcessor {
   // converged echo path can be stored and used from the start next time.
   virtual const std::vector<std::vector<FftData>>& GetFilter() const = 0;
   virtual void SetFilter(const std::vector<std::vector<FftData>>& H) = 0;
+
+  // Returns the energy of the capture signal and of the linear filter output
+  // summed since the previous call (see EchoRemover::TakeLinearEnergies).
+  virtual void TakeLinearEnergies(float* capture_energy,
+                                  float* output_energy) = 0;
 };
 
 }  // namespace webrtc

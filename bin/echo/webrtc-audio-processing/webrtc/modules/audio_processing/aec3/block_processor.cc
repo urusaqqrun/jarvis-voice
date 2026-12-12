@@ -69,6 +69,10 @@ class BlockProcessorImpl final : public BlockProcessor {
   void SetFilter(const std::vector<std::vector<FftData>>& H) override {
     echo_remover_->SetFilter(H);
   }
+  void TakeLinearEnergies(float* capture_energy,
+                          float* output_energy) override {
+    echo_remover_->TakeLinearEnergies(capture_energy, output_energy);
+  }
 
  private:
   static std::atomic<int> instance_count_;

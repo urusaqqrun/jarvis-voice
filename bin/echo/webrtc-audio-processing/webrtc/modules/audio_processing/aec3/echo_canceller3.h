@@ -146,6 +146,16 @@ class EchoCanceller3 : public EchoControl {
     block_processor_->SetFilter(H);
   }
 
+  // Returns the energy of the capture signal and of the linear filter output
+  // (first capture channel, lowest band) summed over the capture processed
+  // since the previous call, so that the linear output is only relied on while
+  // it actually has less in it than the capture signal. Must be called on the
+  // capture thread.
+  void TakeLinearEnergies(float* capture_energy, float* output_energy) {
+    RTC_DCHECK_RUNS_SERIALIZED(&capture_race_checker_);
+    block_processor_->TakeLinearEnergies(capture_energy, output_energy);
+  }
+
   // Produces a default configuration for multichannel.
   static EchoCanceller3Config CreateDefaultMultichannelConfig();
 

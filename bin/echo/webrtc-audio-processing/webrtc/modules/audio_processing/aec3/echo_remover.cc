@@ -143,6 +143,14 @@ class EchoRemoverImpl final : public EchoRemover {
     subtractor_.SetFilter(H);
   }
 
+  void TakeLinearEnergies(float* capture_energy,
+                          float* output_energy) override {
+    *capture_energy = capture_energy_;
+    *output_energy = linear_output_energy_;
+    capture_energy_ = 0.f;
+    linear_output_energy_ = 0.f;
+  }
+
  private:
   // Selects which of the coarse and refined linear filter outputs that is most
   // appropriate to pass to the suppressor and forms the linear filter output by
@@ -186,6 +194,8 @@ class EchoRemoverImpl final : public EchoRemover {
   std::vector<FftData> comfort_noise_heap_;
   std::vector<FftData> high_band_comfort_noise_heap_;
   std::vector<SubtractorOutput> subtractor_output_heap_;
+  float capture_energy_ = 0.f;
+  float linear_output_energy_ = 0.f;
 };
 
 std::atomic<int> EchoRemoverImpl::instance_count_(0);
@@ -385,6 +395,15 @@ void EchoRemoverImpl::ProcessCapture(
     LinearEchoPower(E[ch], Y[ch], &S2_linear[ch]);
     Y[ch].Spectrum(optimization_, Y2[ch]);
     E[ch].Spectrum(optimization_, E2[ch]);
+  }
+
+  // Energy of the capture signal and of the linear filter output, read by
+  // TakeLinearEnergies().
+  for (float v : y->View(/*band=*/0, /*channel=*/0)) {
+    capture_energy_ += v * v;
+  }
+  for (float v : e[0]) {
+    linear_output_energy_ += v * v;
   }
 
   // Optionally return the linear filter output.

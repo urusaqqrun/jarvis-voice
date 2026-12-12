@@ -61,6 +61,13 @@ class EchoRemover {
   // converged echo path can be stored and used from the start next time.
   virtual const std::vector<std::vector<FftData>>& GetFilter() const = 0;
   virtual void SetFilter(const std::vector<std::vector<FftData>>& H) = 0;
+
+  // Returns the energy of the capture signal and of the linear filter output
+  // (first capture channel, lowest band) summed over the blocks processed since
+  // the previous call, so that it can be told whether the linear filter output
+  // actually has less in it than the capture signal.
+  virtual void TakeLinearEnergies(float* capture_energy,
+                                  float* output_energy) = 0;
 };
 
 }  // namespace webrtc

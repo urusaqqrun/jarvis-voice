@@ -1,5 +1,6 @@
 // 回音消除：WebRTC 的 AudioProcessing（webrtc-audio-processing 2.1）只開回音消除（AEC3），從麥克風扣掉同一時間電腦播的聲音。
-// 不降噪、不自動調音量；電腦沒在播時兩路都是麥克風原本的聲音（見 jv_echo_process），聲紋、斷句不受影響。
+// 不降噪、不自動調音量；扣下去沒有真的變小時（電腦沒在播、或電腦送出的聲音沒從喇叭出來）兩路都是麥克風原本的聲音（見 jv_echo_process），
+// 聲紋、斷句不受影響。
 // AEC3 自己估回音晚多少（會跟著變），不用先對得很準。
 // AEC3 先用線性濾波估出麥克風裡電腦的聲音、減掉（linear output，16 kHz），再依殘留估計逐頻段壓（一般輸出）。
 // 筆電喇叭邊播邊講時，電腦的聲音在麥克風裡跟人聲差不多大，壓的那一步會連人聲一起壓掉，所以轉寫只用減掉的那一路，壓過的只拿來斷句。
@@ -8,10 +9,8 @@
 // 收音重開時讀回，一開始就扣得乾淨（實錄：第一次放聲音被當成講話 9.2 秒 → 0 秒）。
 #include "echo.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -96,14 +95,22 @@ struct JvEcho {
   std::array<float, kLinearFrame> linear;
   webrtc::PushResampler<float> up{kLinearFrame, JV_ECHO_FRAME, 1};
   float wide[JV_ECHO_FRAME];
-  int playingFor = 0; // 電腦的聲音還要算「在播」幾個 10 ms（每聽到一次就補滿）
+  // 最近 1 秒每 10 ms 麥克風那一路、減掉之後的能量（AEC3 線性濾波同一個頻段的輸入、輸出），energyAt 是下一格要寫的位置
+  std::array<float, 100> captureEnergy{};
+  std::array<float, 100> outputEnergy{};
+  int energyAt = 0;
   bool echoOut = false; // 這 10 ms 輸出扣過的兩路（不是麥克風原本的聲音）
 };
 
 namespace {
 
-constexpr int kPlayingHoldFrames = 100; // 電腦停了 1 秒（喇叭、房間的餘音都散了）才換回麥克風原本的聲音
-constexpr int kPlayingLevel = 3;        // 電腦這 10 ms 有聲音：樣本絕對值最大超過這個（16-bit，約 -80 dBFS）
+// 換成扣過的看最近 0.2 秒：減掉之後的能量小到麥克風的一半（3 dB，AEC3 自己算濾波器學會了的標準）。電腦一出聲很快就換過去
+constexpr int kStartFrames = 20;
+constexpr float kStartRatio = 0.5f;
+// 換回麥克風原本的看最近 1 秒：減掉之後只小不到 0.2 dB（沒東西可扣），或反而變大（扣了麥克風裡沒有的聲音）。
+// 電腦講話的停頓、線性濾波重新對準的那半秒不會換來換去；扣錯的聲音能量大，那幾格一來半秒內就換回去
+constexpr int kStopFrames = 100;
+constexpr float kStopRatio = 0.95f;
 
 }  // namespace
 
@@ -130,21 +137,33 @@ extern "C" JvEcho *jv_echo_create(const char *state_path, int *restored) {
   return st;
 }
 
-// 回音消除一直在跑（電腦一開始播就扣得掉），但電腦沒在播（停了 1 秒以上）時兩路都給麥克風原本的聲音、一個樣本都不改：
+// 回音消除一直在跑，兩路給扣過的還是麥克風原本的聲音，看扣下去有沒有真的變小（AEC3 線性濾波同一個頻段的輸入、輸出能量）：
+// 最近 0.2 秒小到一半以下才換成扣過的，最近 1 秒小不到 0.2 dB 就換回麥克風原本的聲音、一個樣本都不改。電腦沒在播時減掉的是 0，輸出跟輸入一樣大；
+// 電腦送出的聲音沒從喇叭出來（靜音、戴耳機、音量轉小）時照學到的回音路徑去扣，等於把電腦的聲音反過來加進去，輸出比輸入大
+// （實錄重放：你的一句話錯字 29% → 89%，蓋過去的是電腦那段聲音）。
 // 扣過的聲音就算沒東西可扣也不一樣（AudioProcessing 先濾掉低頻、只到 8 kHz、晚幾毫秒），實測使用者講話的聲音少一半
 // （RMS 0.0195 → 0.0099），30 句裡 21 句斷句切法變了、6 句聲紋變成不像（整句不轉寫）。換的那 10 ms 淡入淡出，不會喀一聲
 extern "C" void jv_echo_process(JvEcho *st, const int16_t *mic, const int16_t *played, int16_t *heard, int16_t *detect) {
-  int peak = 0;
-  for (int i = 0; i < JV_ECHO_FRAME; i++) peak = std::max(peak, std::abs(static_cast<int>(played[i])));
-  st->playingFor = peak > kPlayingLevel ? kPlayingHoldFrames : std::max(0, st->playingFor - 1);
   std::memcpy(st->played, played, sizeof st->played);
   st->apm->ProcessReverseStream(st->played, st->stream, st->stream, st->played);
   std::memcpy(st->cleaned, mic, sizeof st->cleaned);
   st->apm->ProcessStream(st->cleaned, st->stream, st->stream, st->cleaned);
   st->apm->GetLinearAecOutput(rtc::ArrayView<std::array<float, kLinearFrame>>(&st->linear, 1));
   st->up.Resample(webrtc::MonoView<const float>(st->linear.data(), kLinearFrame), webrtc::MonoView<float>(st->wide, JV_ECHO_FRAME));
+  float captured = 0.f, output = 0.f;
+  if (st->aec3) st->aec3->TakeLinearEnergies(&captured, &output);
+  const int size = static_cast<int>(st->captureEnergy.size());
+  st->captureEnergy[st->energyAt] = captured;
+  st->outputEnergy[st->energyAt] = output;
+  st->energyAt = (st->energyAt + 1) % size;
   const bool wasEcho = st->echoOut;
-  st->echoOut = st->playingFor > 0;
+  const int frames = wasEcho ? kStopFrames : kStartFrames;
+  float capturedSum = 0.f, outputSum = 0.f;
+  for (int k = 1; k <= frames; k++) {
+    capturedSum += st->captureEnergy[(st->energyAt - k + size) % size];
+    outputSum += st->outputEnergy[(st->energyAt - k + size) % size];
+  }
+  st->echoOut = outputSum < (wasEcho ? kStopRatio : kStartRatio) * capturedSum;
   for (int i = 0; i < JV_ECHO_FRAME; i++) {
     const float toEcho = wasEcho == st->echoOut ? (st->echoOut ? 1.f : 0.f)
                                                  : (st->echoOut ? (i + 1.f) / JV_ECHO_FRAME : 1.f - (i + 1.f) / JV_ECHO_FRAME);
