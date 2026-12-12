@@ -3,7 +3,7 @@
 // 帶起常駐程式 bin/listen.mjs（它掛了 3 秒後自己重開），狀態全顯示在選單列的圖示上。
 // 圖示平常是「JarvisVoice」標誌：單循環箭頭包住三條聲波（自動＋聲音）；有事時整個換成大圖（看「選單列圖示」那段）。
 // 固定寬度、不加字（加字會讓旁邊的圖示跳來跳去），顏色交給系統（範本圖，跟其他選單列圖示同色）。
-// 選單可以切轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令，
+// 選單可以切轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令、濾掉電腦播的聲音，
 // 改的是設定檔，常駐程式會自己換；「設定自己的 key…」選一家、在對話框貼 key，帶起 bin/set-key.mjs 先測一次、通了才存進鑰匙圈；
 // 「登入 JarvisVoice…」帶起 bin/login.mjs（瀏覽器登入，不用 key、用帳號點數），跟自己的 key、本機辨識並列，不是預設；
 // 「換回原文」把上一段 AI 整理過的字換回轉寫原稿。
@@ -72,7 +72,7 @@ let animTimer = null; // 說話中、辨識中時每 0.1 秒換一張圖
 let flash = null; // { kind: 'pasted' | 'nofield', until }：短暫顯示的結果
 // 常駐程式報上來的設定（settings 事件）
 let settings = {
-  engine: '', ai: { enabled: false, provider: 'deepseek', ready: false }, autoFocus: false, commands: false, decider: '',
+  engine: '', ai: { enabled: false, provider: 'deepseek', ready: false }, autoFocus: false, commands: false, echoCancel: false, decider: '',
   account: { loggedIn: false, email: '' },
   voiceprint: { enabled: false, ready: false, enrolled: false },
 };
@@ -96,6 +96,7 @@ let aiOffItem = null;
 const aiItems = {};
 let autoFocusItem = null;
 let commandsItem = null;
+let echoCancelItem = null;
 
 function statePath(name) { return `${BUILD.state}/${name}`; }
 function fm() { return $.NSFileManager.defaultManager; }
@@ -308,7 +309,7 @@ function uiSnapshot() {
     title: ObjC.unwrap(statusItem.button.title),
     line: ObjC.unwrap(statusLine.title),
     ai: ObjC.unwrap(aiMenuItem.title),
-    checked: [aiOffItem, ...Object.values(aiItems), autoFocusItem, commandsItem].map((item) => item.state).join(''),
+    checked: [aiOffItem, ...Object.values(aiItems), autoFocusItem, commandsItem, echoCancelItem].map((item) => item.state).join(''),
     commands: ObjC.unwrap(commandsItem.title),
     engine: ObjC.unwrap(engineMenuItem.title),
     account: ObjC.unwrap(accountItem.title),
@@ -377,6 +378,7 @@ function refreshSettings() {
   for (const [provider, item] of Object.entries(aiItems)) item.setState(ai.enabled && ai.provider === provider ? 1 : 0);
   autoFocusItem.setState(settings.autoFocus ? 1 : 0);
   commandsItem.setState(settings.commands ? 1 : 0);
+  echoCancelItem.setState(settings.echoCancel ? 1 : 0);
   const vp = settings.voiceprint ?? {};
   voiceprintItem.setState(vp.enabled ? 1 : 0);
   // 聲紋在背景學（core/voiceprint.mjs）：選單不分「學好了／還在學」，只有模型沒裝要說
@@ -827,7 +829,7 @@ function keyDone(part) {
   else showAlert(t('key 沒有存', 'Key not saved'), result?.message || t('設定 key 的程式沒有回報就結束了，再試一次。', 'Key setup ended without a result; try again.'));
 }
 
-// 開關型的設定（autoFocus、commands）：照常駐程式目前報的狀態反過來
+// 開關型的設定（autoFocus、commands、echoCancel）：照常駐程式目前報的狀態反過來
 function toggleSetting(key) {
   updateConfig((config) => { config[key] = !settings[key]; });
 }
@@ -1448,6 +1450,7 @@ ObjC.registerSubclass({
     'keyLate:': { types: ['void', ['id']], implementation() { if (keyParts.task) keyDone('out'); } },
     'toggleAutoFocus:': { types: ['void', ['id']], implementation() { toggleSetting('autoFocus'); } },
     'toggleCommands:': { types: ['void', ['id']], implementation() { toggleSetting('commands'); } },
+    'toggleEchoCancel:': { types: ['void', ['id']], implementation() { toggleSetting('echoCancel'); } },
     'toggleVoiceprint:': { types: ['void', ['id']], implementation() { toggleVoiceprint(); } },
     'resetVoiceprint:': { types: ['void', ['id']], implementation() { requestVoiceprintReset(); } },
     'revert:': { types: ['void', ['id']], implementation() { requestRevert(); } },
@@ -1531,6 +1534,8 @@ function startUI() {
   menu.addItem(voiceprintItem);
   voiceprintResetItem = menuItem(t('重錄我的聲紋', 'Re-learn my voice'), 'resetVoiceprint:');
   menu.addItem(voiceprintResetItem);
+  echoCancelItem = menuItem(t('濾掉電腦播的聲音（影片、音樂）', 'Filter out your Mac\'s audio (videos, music)'), 'toggleEchoCancel:');
+  menu.addItem(echoCancelItem);
   menu.addItem($.NSMenuItem.separatorItem);
   menu.addItem(menuItem(t('編輯專有名詞…', 'Edit vocabulary…'), 'openVocabulary:'));
   menu.addItem(menuItem(t('編輯設定檔…', 'Edit config…'), 'openConfig:'));

@@ -80,7 +80,8 @@ AI 會：
 - **游標旁的小框**：只寫畫面上看不到的事：游標不在輸入框時，這段寫到哪（「整理中」和你講的字，接著「已貼上」）；語音指令做到哪一步、做完沒；找不到地方寫、出錯的原因。講話中、別人的聲音、游標在框裡（字直接出現在框裡）都不出。小框不會搶走游標，滑鼠點得穿過去。
 - **游標不在輸入框時**（例如在看網頁本身、在 Finder 選檔案）：沒開「自動找輸入框」就不寫，圖示會短暫變成叉叉，可以點選單的「複製上一句」把那段拿回來；開了就挑視窗裡該寫的輸入框寫進去。
 - **開會時不收音**：Zoom、Teams、FaceTime、Webex 在最前面時不收音。旁邊有人講話、在放影片，就按選單的「暫停收音」。
-- **選單**：暫停／繼續、複製上一句、換回原文、轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令、編輯專有名詞、編輯設定檔、設定自己的 key、登入／登出 JarvisVoice、購買點數、說明、結束。
+- **濾掉電腦播的聲音**（選單，預設關）：打開後，喇叭放出來的影片、音樂、通話會從麥克風扣掉，不會被當成你講的話。第一次打開時系統會問能不能錄製這台電腦的聲音；這個聲音只在這台 Mac 上拿來扣掉，不存、不送出去。學會的回音路徑（聲音怎麼從喇叭傳到麥克風，不是聲音本身）記在 `~/.voice-dictation/echo`，一組麥克風＋喇叭一個小檔。關著就只收麥克風。
+- **選單**：暫停／繼續、複製上一句、換回原文、轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令、濾掉電腦播的聲音、編輯專有名詞、編輯設定檔、設定自己的 key、登入／登出 JarvisVoice、購買點數、說明、結束。
 
 ## AI 整理（第二層）
 
@@ -222,7 +223,7 @@ AI 會：
 
 - `app/main.js`：選單列小程式的外殼，用 macOS 內建的 `osacompile` 包成 `JarvisVoice.app`，不用 Xcode。麥克風與輔助使用權限都算在它頭上。
 - `app/ui.js`：選單列的介面，以及帶起常駐程式的邏輯。外殼啟動時才讀進來，所以改它不用重包 app、權限也不用重給；改完從選單「結束」再打開就生效。
-- `bin/listen.mjs`：常駐程式。它看哪個 app 在最前面，用 ffmpeg 收音、在本機切句，交給轉寫引擎；AI 整理開著就分段交給 AI，再寫進輸入框或執行指令。
+- `bin/listen.mjs`：常駐程式。它看哪個 app 在最前面，用收音小幫手收音（`bin/mic-capture.swift`，AVAudioEngine；「濾掉電腦播的聲音」開著時用 `bin/echo/capture.swift`，另外收電腦正在播的聲音，用 WebRTC 的回音消除 AEC3 從麥克風扣掉；沒有 swiftc 時用 ffmpeg）、在本機切句，交給轉寫引擎；AI 整理開著就分段交給 AI，再寫進輸入框或執行指令。
 - `bin/engines/`：`batch.mjs`（OpenAI 一般轉寫）、`realtime.mjs`（即時轉寫，OpenAI、JarvisVoice 帳號或平行沙盒）、`local.mjs`（sherpa-onnx 跑 SenseVoice）。
 - `bin/own-keys.mjs`、`bin/set-key.mjs`：選單「設定自己的 key…」（先測再存、key 存鑰匙圈、切換轉寫與 AI 整理）。
 - `bin/account.mjs`、`bin/login.mjs`、`bin/credits.mjs`：JarvisVoice 帳號（瀏覽器授權、token 存鑰匙圈並自動更新、用點數轉寫與 AI 整理、購買點數）。

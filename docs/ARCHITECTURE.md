@@ -41,7 +41,7 @@
 
 ## 第一層：語音輸入
 
-`bin/listen.mjs`：ffmpeg 收音（24kHz）→ 本機判斷人聲、停 0.85 秒切一句 → 轉寫（OpenAI `gpt-transcribe` 帶專有名詞，也可以換 `local`、`parallelsandbox`）→ 轉台灣正體、套固定替換 → AX 小幫手確認游標在輸入框後貼上。
+`bin/listen.mjs`：收音小幫手收音（24kHz；選單「濾掉電腦播的聲音」開著時先扣掉電腦播的聲音）→ 本機判斷人聲、停 0.85 秒切一句 → 轉寫（OpenAI `gpt-transcribe` 帶專有名詞，也可以換 `local`、`parallelsandbox`）→ 轉台灣正體、套固定替換 → AX 小幫手確認游標在輸入框後貼上。
 
 ## 第二層：AI 整理（跟 Typeless 一樣）
 

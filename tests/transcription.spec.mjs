@@ -114,6 +114,23 @@ test('TurnSplitter：開口前 0.4 秒一起送，沒講話的聲音不送', () 
   assert.deepEqual(turn, { startMs: 600, endMs: 900 });
 });
 
+test('TurnSplitter 兩路：斷句看 detect（殘留電腦聲音壓掉的那一路），送出去的是 samples（你的聲音照原樣的那一路）', () => {
+  const s = new core.TurnSplitter();
+  // 電腦單獨在播：送出去的那一路有殘留的聲音，斷句用的那一路是靜音，不算有人在講話
+  for (let n = 0; n < 6; n += 1) assert.equal(s.push(batch(0.08), n * 100, batch(0)).audio.length, 0);
+  assert.equal(s.speaking, false);
+  // 你開口：斷句用的那一路有聲音就開始，送出去的是另一路的那幾批
+  s.push(batch(0.05), 600, batch(0.08));
+  const started = s.push(batch(0.05), 700, batch(0.08));
+  assert.equal(s.speaking, true);
+  assert.equal(started.audio.length, 5);
+  const level = (b) => new Int16Array(b.buffer, b.byteOffset, b.byteLength / 2)[0];
+  assert.deepEqual(started.audio.slice(-2).map(level), [Math.round(0.05 * 32767), Math.round(0.05 * 32767)]);
+  let turn = null;
+  for (let n = 0; n < 9 && !turn; n += 1) turn = s.push(batch(0.08), 800 + n * 100, batch(0)).turn;
+  assert.deepEqual(turn, { startMs: 600, endMs: 800 });
+});
+
 test('TurnSplitter 暫定斷句：停 0.4 秒先報一次 tentative，又開口報 resumed，停滿 0.85 秒照常切句', () => {
   const s = new core.TurnSplitter();
   for (let n = 0; n < 3; n += 1) s.push(batch(0.08), n * 100);

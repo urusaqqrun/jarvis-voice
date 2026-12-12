@@ -37,6 +37,8 @@
 //   },
 //   "autoFocus": true,                 // 第三層：游標不在輸入框時，自動挑視窗裡要寫的輸入框寫進去
 //   "commands": true,                  // 第三層：講「進到台積電的個股頁」這類指令，直接操作 app（要有 AI 整理）
+//   "echoCancel": false,               // 濾掉電腦播的聲音：喇叭放的影片、音樂、通話從麥克風扣掉，不會被當成你講的（選單可以切）；
+//                                      // 第一次開會問能不能錄製這台電腦的聲音，學會的回音路徑記在 <狀態資料夾>/echo
 //   "jev": { "apiKey": "", "apiKeyFile": "", "apiKeyCommand": "", "model": "jev-latest" },
 //                                      // 第三層的決策器：TypeSafe 的 Jev（快、便宜）；沒有 key 就改問 AI 整理那家
 //   "speed": {                         // 講完到貼上的速度（cubelv_docs/計劃/2026-10-19_JarvisVoice語音加速規劃.md）
@@ -119,6 +121,7 @@ export function defaults() {
     },
     autoFocus: true,
     commands: true,
+    echoCancel: false,
     jev: { apiKey: '', apiKeyFile: '', apiKeyCommand: '', model: 'jev-latest' },
     speed: { earlyTranscribeMs: 400, draft: true, live: true, pasteAfterMs: 1200, hedge: 2, preview: true, bubble: true, warm: true },
     voiceprint: { enabled: false, threshold: 0.3, minSeconds: 1.5, shortThreshold: 0.4 },
@@ -331,6 +334,7 @@ export function loadConfig() {
   for (const key of ['models', 'keys', 'keyFiles', 'keyCommands', 'styles']) if (typeof config.ai[key] !== 'object' || !config.ai[key]) config.ai[key] = {};
   config.autoFocus = config.autoFocus !== false;
   config.commands = config.commands !== false;
+  config.echoCancel = config.echoCancel === true;
   // 沒指定 AI 用哪家：挑已經有 key 的
   if (!file.ai?.provider) config.ai.provider = ['deepseek', 'claude', 'openai'].find((p) => aiKey(config, p)) ?? base.ai.provider;
   config.jev.apiKey = config.ownKeys.jev || config.jev.apiKey || keyFromFile(config.jev.apiKeyFile, 'TYPESAFE_API_KEY') || keyFromCommand(config.jev.apiKeyCommand)

@@ -125,6 +125,7 @@ test('設定：AI 各家的 key 從 keys／keyFiles／keyCommands／環境變數
   assert.equal(config.ai.enabled, true); // 三層預設都開
   assert.equal(config.autoFocus, true);
   assert.equal(config.commands, true);
+  assert.equal(config.echoCancel, false); // 濾掉電腦播的聲音預設關，選單打開才用
   assert.match(styleFor(config, 'com.google.Chrome', 'https://mail.google.com/mail/u/0'), /email/);
   assert.match(styleFor(config, 'com.tinyspeck.slackmacgap', ''), /聊天/);
   assert.equal(styleFor(config, 'com.example', ''), '自訂');
