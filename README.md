@@ -43,7 +43,7 @@ Update with `git pull && ./install.sh`.
 
 The JarvisVoice icon (a circular arrow around three sound bars) appears in the menu bar. macOS asks for two permissions, once each (the setup window takes you through them):
 
-1. **Microphone**: allow it when "JarvisVoice would like to access the microphone" appears. macOS also asks whether JarvisVoice can record this computer's audio (optional): allow it so videos, music and calls coming out of your speakers are removed from the microphone instead of being typed as if you said them. That audio is only used on this Mac and never saved or sent. What it learns about how sound travels from your speakers to your microphone (not the audio itself) is kept in `~/.voice-dictation/echo`, one small file per microphone and speaker pair, so it doesn't have to learn again when listening restarts.
+1. **Microphone**: allow it when "JarvisVoice would like to access the microphone" appears.
 2. **Accessibility** (needed to paste): you're asked the first time you speak. Turn on "JarvisVoice" in System Settings → Privacy & Security → Accessibility.
 3. **Screen Recording** (optional, only for apps it can't read, such as LINE): you're asked the first time it's needed. Turn on "JarvisVoice" in System Settings → Privacy & Security → Screen Recording.
 
@@ -222,7 +222,7 @@ If you'd rather not get and look after your own keys, you can use a JarvisVoice 
 
 - `app/main.js`: the menu bar app shell, packaged into `JarvisVoice.app` with macOS's built-in `osacompile` (no Xcode). Microphone and Accessibility permissions belong to it.
 - `app/ui.js`: the menu bar UI and the code that starts the background process. The shell loads it at launch, so changing it doesn't require rebuilding the app or re-granting permissions; quit from the menu and reopen to apply.
-- `bin/listen.mjs`: the background process. It watches which app is frontmost, records through the capture helper (`bin/mic-capture.swift`: Core Audio, which also uses `bin/echo` (WebRTC's AEC3 echo canceller) to remove whatever your Mac is playing from the microphone; ffmpeg when swiftc isn't available), splits sentences locally and hands them to the transcription engine; with AI cleanup on, it groups them into passages for the AI, then writes into the text field or runs the command.
+- `bin/listen.mjs`: the background process. It watches which app is frontmost, records with ffmpeg, splits sentences locally and hands them to the transcription engine; with AI cleanup on, it groups them into passages for the AI, then writes into the text field or runs the command.
 - `bin/engines/`: `batch.mjs` (OpenAI transcription), `realtime.mjs` (real-time transcription via OpenAI, a JarvisVoice account or ParallelSandbox), `local.mjs` (SenseVoice via sherpa-onnx).
 - `bin/own-keys.mjs`, `bin/set-key.mjs`: "Set up your own key…" in the menu (test before saving, keys kept in the Keychain, switching transcription and AI cleanup).
 - `bin/account.mjs`, `bin/login.mjs`, `bin/credits.mjs`: JarvisVoice account (browser authorization, tokens kept in the Keychain and refreshed automatically, transcription and AI cleanup on credits, buying credits).
