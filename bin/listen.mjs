@@ -42,6 +42,7 @@ import { DEFAULT_MODELS, PROVIDER_NAMES, editSegment, service } from './editor.m
 import { DEFAULT_URLS } from '../core/providers.mjs';
 import { createBatchEngine } from './engines/batch.mjs';
 import { createLocalEngine, createPreviewer } from './engines/local.mjs';
+import { SPEECH_MODEL, createSpeechDetector } from './speech.mjs';
 import { VOICEPRINT_MODEL, createVoiceprintFilter } from './voiceprint.mjs';
 import { createAudioDebug } from './audio-debug.mjs';
 import { createRealtimeEngine, accountConnector, openaiConnector, parallelSandboxConnector } from './engines/realtime.mjs';
@@ -344,6 +345,8 @@ let captureRetryAt = 0;
 // 斷句與開口前 0.4 秒的預錄都在核心（core/turns.mjs 的 TurnSplitter，跟 網頁版、平行沙盒同一份）
 let splitter = new TurnSplitter();
 let detector = splitter.detector;
+// 聽有沒有人在講話的語音模型（bin/speech.mjs）：每批告訴斷句像不像人聲，小聲講話過不了音量門檻也算；沒裝模型是 null，只看音量
+let speechDetector = null;
 let pendingChunks = [];
 let pendingBytes = 0;
 let carry = Buffer.alloc(0);
@@ -396,6 +399,7 @@ function trackLevel(samples) {
   if (levelPeak === 0) notes.push('完全沒聲音，多半是剛給麥克風權限前就開了，重開麥克風');
   if (levelPeak >= 0.99) notes.push('有爆音（音量到頂），轉寫可能會錯');
   if (detector.shortBlips) notes.push(`${detector.shortBlips} 次聲音不到 0.18 秒，當雜音沒算成一句`);
+  if (detector.quietSpeech) notes.push(`${(detector.quietSpeech / 10).toFixed(1)} 秒音量沒過門檻、語音偵測聽得出是人聲`);
   const gotSec = receivedBytes / (SAMPLE_RATE * 2);
   const wallSec = (Date.now() - levelSince) / 1000;
   if (wallSec - gotSec > 0.5) notes.push(`這 ${wallSec.toFixed(1)} 秒只收到 ${gotSec.toFixed(1)} 秒聲音`);
@@ -412,6 +416,7 @@ function trackLevel(samples) {
   // 權限詢問還沒按允許時開的麥克風，允許之後也一直收到 0：重開一次就好
   if (levelPeak === 0) reopenCapture = true;
   detector.shortBlips = 0;
+  detector.quietSpeech = 0;
   levelPeak = 0;
   levelSince = Date.now();
   return peak;
@@ -425,7 +430,8 @@ function takeBatch(chunk, detect) {
   const startMs = sentSamples / 24;
   sentSamples += samples.length;
   const wasSpeaking = detector.speaking;
-  const { audio, turn, tentative, resumed } = splitter.push(samples, startMs, detect);
+  const speech = speechDetector?.push(detect ?? samples);
+  const { audio, turn, tentative, resumed } = splitter.push(samples, startMs, detect, speech);
   takeAudio(audio);
   if (detector.speaking) lastSpeechAt = Date.now();
   if ((detector.speaking || turn) && detector.lastVoiced) lastVoiceAt = Date.now();
@@ -729,6 +735,7 @@ function startCapture() {
   // 尖峰門檻用底噪的 9 倍（core/turns.mjs 的 peakOverNoise）：風扇聲裡正常講話才聽得到
   splitter = new TurnSplitter({ tentativeMs: config.engine === 'openai' ? config.speed.earlyTranscribeMs : 0, peakOverNoise: MAC_PEAK_OVER_NOISE });
   detector = splitter.detector;
+  speechDetector?.reset();
   carry = Buffer.alloc(0);
   const input = inputFile ? ['-re', '-i', inputFile] : ['-f', 'avfoundation', '-i', ':default'];
   const child = helper ? spawn(helper.path, helper.args, { stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
@@ -1460,6 +1467,8 @@ async function main() {
   process.on('SIGINT', () => shutdown(0));
   process.on('exit', releaseLock);
   setState('standby');
+  speechDetector = createSpeechDetector({ model: join(STATE_DIR, 'models', 'vad', SPEECH_MODEL), log });
+  if (speechDetector) log('聽有沒有人在講話：看音量，也用語音偵測（Silero VAD）聽小聲的話');
   startEngine();
   setInterval(() => { segmenter.check(); updateWorking(); }, SEGMENT_CHECK_MS);
 

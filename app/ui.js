@@ -1133,7 +1133,7 @@ function startListener() {
   }
 }
 
-// ── 本機模型：帶起 bin/models.mjs 補下載缺的（SenseVoice、聲紋），下載完再做 then（啟動常駐程式）。
+// ── 本機模型：帶起 bin/models.mjs 補下載缺的（SenseVoice、聲紋、語音偵測），下載完再做 then（啟動常駐程式）。
 // 下載中選單第一行寫進度；失敗 60 秒後再試。第一次設定畫面也看 models 畫進度（onboardingModels）
 let modelTask = null;
 let modelBuffer = '';

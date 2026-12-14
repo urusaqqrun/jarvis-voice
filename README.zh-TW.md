@@ -136,7 +136,7 @@ AI 會：
 | `account`（JarvisVoice 帳號） | 同 `gpt-transcribe` | 用帳號的點數（在 app 裡買） | JarvisVoice 的伺服器，再轉給 OpenAI |
 | `parallelsandbox` | 同 `gpt-live-transcribe` | 依平行沙盒的方案 | 平行沙盒，再轉給 OpenAI |
 
-只有判定是人聲的片段才會送去轉寫，安靜時什麼都不送。費用已經算進每句前後多帶的約 1.25 秒。換引擎從選單「轉寫」選，或跑 `./install.sh <引擎>`、直接改設定檔，存檔後幾秒內就會套用。
+只有判定是人聲的片段才會送去轉寫，安靜時什麼都不送。判斷有沒有人聲看音量，也用本機的語音偵測模型（Silero VAD）聽聲音像不像人在講話，在吵的地方小聲講話也聽得到。費用已經算進每句前後多帶的約 1.25 秒。換引擎從選單「轉寫」選，或跑 `./install.sh <引擎>`、直接改設定檔，存檔後幾秒內就會套用。
 
 ## 設定自己的 key
 
@@ -255,4 +255,4 @@ VOICE_DICTATION_E2E=1 npm test            # 再加跑真的講話：say 念句�
 
 ## 授權
 
-程式碼採 MIT 授權。本機模型由 `install.sh` 從 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 下載，沒有放在這個 repo 裡；模型授權見 [FunASR 的模型授權條款](https://github.com/modelscope/FunASR?tab=readme-ov-file#license)。
+程式碼採 MIT 授權。本機模型由 `install.sh` 從 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 下載，沒有放在這個 repo 裡；模型授權見 [FunASR 的模型授權條款](https://github.com/modelscope/FunASR?tab=readme-ov-file#license)；語音偵測模型是 [Silero VAD](https://github.com/snakers4/silero-vad)（MIT 授權）。
