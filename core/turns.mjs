@@ -10,8 +10,9 @@
 // peakOverNoise（選項）：還沒開口時的尖峰門檻改成「底噪的這麼多倍」（不低於 0.055）。預設照上面（底噪 × 3 × 5＝15 倍）；
 // Mac 的內建麥克風在風扇聲裡底噪約 0.009，15 倍是 0.14，比人正常講話的尖峰（0.10～0.18）還高，整句聽不到，Mac 用 9 倍
 // （同時量到沒人講話時的尖峰最大約底噪的 7.5 倍）。
-// speech（選項，push 每批給一個）：語音模型（Mac 用 Silero VAD，bin/speech.mjs）判這批像不像人在講話。音量過門檻或模型說是人聲，
-// 這批就算有人聲：在吵的地方小聲講話，音量只有底噪的 1.5～3 倍，過不了音量門檻，模型聽得出是人聲。
+// speech（選項，push 每批給一個）：語音模型（Mac 用 Silero VAD，bin/speech.mjs）判這批像不像人在講話。
+// 開口要音量過門檻（離麥克風夠近）；開口之後，這批音量沒過門檻、模型說是人聲也算還在講：在吵的地方講到後面小聲下來
+// （音量只有底噪的 1.5～3 倍）不會被當成停頓切掉。旁邊別人小聲講話（底噪的 1.1～1.8 倍）過不了開口門檻，不會切成一句。
 // 模型說是人聲的那幾批跟講話中有人聲的一樣，量底噪時最多記成底噪的 1.2 倍，小聲一直講也不會把底噪拉到講話的音量。
 // 沒給（網頁、手機）就只看音量。
 
@@ -39,7 +40,7 @@ export class AudioTurnDetector {
   lastVoiced = false; // 最近一批有沒有人聲（算「停了多久」用）
   heardQuiet = false; // 聽過沒人講話時的聲音：底噪量得到了
   shortBlips = 0; // 有聲音但不到 180 ms、沒算成一句的次數（給呼叫端記 log，自己歸零）
-  quietSpeech = 0; // 音量沒過門檻、語音模型說是人聲的批數（給呼叫端記 log，自己歸零）
+  quietSpeech = 0; // 講話中音量沒過門檻、語音模型說是人聲的批數（給呼叫端記 log，自己歸零）
   missLevel = 0; // 沒在講話時、沒算成人聲的那幾批裡最大的音量與尖峰（診斷門檻是不是太高，給呼叫端記 log，自己歸零）
   missPeak = 0;
   recentLevels = [];
@@ -77,7 +78,7 @@ export class AudioTurnDetector {
     const threshold = Math.max(MIN_LEVEL, noise * (this.activeStart === null ? START_OVER_NOISE : CONTINUE_OVER_NOISE));
     const peakThreshold = this.activeStart === null ? this.startPeak(noise, threshold) : threshold * PEAK_OVER_LEVEL;
     const loud = level >= threshold || peak >= peakThreshold;
-    const voiced = loud || speech === true;
+    const voiced = loud || (speech === true && this.activeStart !== null);
     if (voiced && !loud) this.quietSpeech += 1;
     this.lastVoiced = voiced;
     // 有人在講的那幾批（講話中有人聲、語音模型說是人聲）不把底噪往上拉（最多記成底噪的 1.2 倍）：一直講、中間沒什麼停頓時，

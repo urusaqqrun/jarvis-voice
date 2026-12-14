@@ -282,6 +282,31 @@ test('斷句：在吵的地方小聲一直講，語音模型說是人聲就還�
   assert.ok(both.quiet > 50, `音量沒過門檻、模型說是人聲的 ${both.quiet} 批`);
 });
 
+test('斷句：語音模型說是人聲但音量沒過開口門檻不算開口（旁邊別人小聲講話不切成一句、不把底噪往上推）；開口之後小聲下來還在同一句', () => {
+  const level = (rms) => {
+    const b = new Int16Array(2400);
+    for (let i = 0; i < b.length; i += 1) b[i] = Math.round((i % 2 ? 1 : -1) * rms * 32767);
+    return b;
+  };
+  const d = new core.AudioTurnDetector({ peakOverNoise: 9 });
+  let t = 0;
+  const feed = (rms, seconds, speech) => {
+    let turn = null;
+    for (let n = 0; n < seconds * 10; n += 1, t += 100) turn = d.push(level(rms), t, speech) ?? turn;
+    return turn;
+  };
+  feed(0.008, 3, false); // 店裡的環境聲
+  assert.equal(feed(0.011, 4, true), null); // 旁邊的人小聲講話：底噪的 1.4 倍，模型說是人聲
+  assert.equal(d.speaking, false);
+  assert.equal(d.starting, false);
+  assert.ok(d.noiseLevel() < 0.0105, `底噪 ${d.noiseLevel().toFixed(4)}`);
+  feed(0.04, 0.5, true); // 你開口
+  assert.equal(d.speaking, true);
+  assert.equal(feed(0.014, 3, true), null, '講到後面小聲下來還在同一句');
+  assert.equal(d.quietSpeech, 30);
+  assert.ok(feed(0.008, 1, false), '真的停了照常切句');
+});
+
 test('斷句：有聲音但還不到 180 ms 時是 starting（還不知道是開口還是雜音）', () => {
   const d = new core.AudioTurnDetector();
   d.push(new Int16Array(2400), 0);

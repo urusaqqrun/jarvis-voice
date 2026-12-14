@@ -136,7 +136,7 @@ Dictating an hour a day, AI cleanup costs less than US$1 a month.
 | `account` (JarvisVoice account) | Same as `gpt-transcribe` | Uses your account's credits, bought in the app | JarvisVoice's server, then OpenAI |
 | `parallelsandbox` | Same as `gpt-live-transcribe` | Depends on your ParallelSandbox plan | ParallelSandbox, then OpenAI |
 
-Only segments recognized as speech are sent; nothing is sent while it's quiet. Speech is detected from loudness and from an on-device voice activity model (Silero VAD) that recognizes speech by how it sounds, so quiet speech in a noisy place is still picked up. Costs include the ~1.25 s of padding around each sentence. To switch engines pick one under "Transcription" in the menu, run `./install.sh <engine>`, or edit the config file; changes apply within a few seconds of saving.
+Only segments recognized as speech are sent; nothing is sent while it's quiet. A sentence starts when your voice is loud enough to be close to the microphone (people talking quietly nearby don't start one); after that, an on-device voice activity model (Silero VAD) that recognizes speech by how it sounds keeps the sentence going, so trailing off quietly in a noisy place isn't mistaken for a pause. Costs include the ~1.25 s of padding around each sentence. To switch engines pick one under "Transcription" in the menu, run `./install.sh <engine>`, or edit the config file; changes apply within a few seconds of saving.
 
 ## Set up your own key
 

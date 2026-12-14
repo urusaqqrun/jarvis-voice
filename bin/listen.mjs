@@ -345,7 +345,7 @@ let captureRetryAt = 0;
 // 斷句與開口前 0.4 秒的預錄都在核心（core/turns.mjs 的 TurnSplitter，跟 網頁版、平行沙盒同一份）
 let splitter = new TurnSplitter();
 let detector = splitter.detector;
-// 聽有沒有人在講話的語音模型（bin/speech.mjs）：每批告訴斷句像不像人聲，小聲講話過不了音量門檻也算；沒裝模型是 null，只看音量
+// 聽有沒有人在講話的語音模型（bin/speech.mjs）：每批告訴斷句像不像人聲，開口之後小聲下來過不了音量門檻也算還在講；沒裝模型是 null，只看音量
 let speechDetector = null;
 let pendingChunks = [];
 let pendingBytes = 0;
@@ -399,7 +399,7 @@ function trackLevel(samples) {
   if (levelPeak === 0) notes.push('完全沒聲音，多半是剛給麥克風權限前就開了，重開麥克風');
   if (levelPeak >= 0.99) notes.push('有爆音（音量到頂），轉寫可能會錯');
   if (detector.shortBlips) notes.push(`${detector.shortBlips} 次聲音不到 0.18 秒，當雜音沒算成一句`);
-  if (detector.quietSpeech) notes.push(`${(detector.quietSpeech / 10).toFixed(1)} 秒音量沒過門檻、語音偵測聽得出是人聲`);
+  if (detector.quietSpeech) notes.push(`${(detector.quietSpeech / 10).toFixed(1)} 秒講話中音量沒過門檻、語音偵測聽得出還在講`);
   const gotSec = receivedBytes / (SAMPLE_RATE * 2);
   const wallSec = (Date.now() - levelSince) / 1000;
   if (wallSec - gotSec > 0.5) notes.push(`這 ${wallSec.toFixed(1)} 秒只收到 ${gotSec.toFixed(1)} 秒聲音`);
@@ -1468,7 +1468,7 @@ async function main() {
   process.on('exit', releaseLock);
   setState('standby');
   speechDetector = createSpeechDetector({ model: join(STATE_DIR, 'models', 'vad', SPEECH_MODEL), log });
-  if (speechDetector) log('聽有沒有人在講話：看音量，也用語音偵測（Silero VAD）聽小聲的話');
+  if (speechDetector) log('斷句：開口看音量，講話中也用語音偵測（Silero VAD），小聲下來不會被切掉');
   startEngine();
   setInterval(() => { segmenter.check(); updateWorking(); }, SEGMENT_CHECK_MS);
 
