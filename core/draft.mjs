@@ -1,6 +1,6 @@
 // JarvisVoice 核心：字先進輸入框。講話中就把本機預覽認到的字打進游標所在的輸入框（邊講邊打），一段講完換成 AI 整理後的字。
 // 講話中框裡的字只往後加，不刪不改（見 extension）；準的轉寫回來也不換掉預覽（只補上還沒打的最後幾個字和句尾標點），
-// 準的字給 AI 整理用，框裡的字整理好才換一次；預覽少一截（電腦卡住、預覽沒跟上）才換成準的字。
+// 準的字給 AI 整理用，框裡的字整理好才換一次；預覽少一截或認錯字（跟準的字對得上的不到七成）就先換成準的字。
 // 沒有預覽的句子（講太短、聲紋還不夠像你）準的字回來就先寫。想送就直接送，不用等。
 //   preview(第幾句, 字)：這句講到一半認到的字（每次都是這句從頭到現在），框裡只接上多出來的字。
 //   add(一句, 第幾句)：這句準的字回來了，接進這段的草稿（預覽留著或換成準的字，見上面）；同一段的句子接成一份草稿。
@@ -34,9 +34,26 @@ const TRAILING = /[\s。．.!！?？,，、；;：:]+$/u;
 const livePiece = (text) => String(text ?? '').trim().replace(TRAILING, '');
 const ending = (text) => text.match(TRAILING)?.[0] ?? '';
 
-// 預覽有沒有涵蓋整句：不算標點、空白，字數到準的字的七成。電腦卡住時預覽會少一截，這時才換成準的字，不然字缺一塊要等整理才補上
-const bare = (text) => String(text ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
-const covers = (preview, sentence) => bare(preview).length >= bare(sentence).length * 0.7;
+// 預覽有沒有涵蓋整句：不算標點、空白，準的字有七成照順序出現在預覽裡。電腦卡住時預覽會少一截、本機預覽也會認錯字
+// （字數差不多、內容不對），這時先換成準的字，不然缺字、錯字留在框裡要等整理才換，整理好之前送出就送出錯的字
+const bare = (text) => [...String(text ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')];
+// 兩串字照順序對得上的最多幾個字（最長共同子序列）
+function common(a, b) {
+  const row = new Array(b.length + 1).fill(0);
+  for (const ch of a) {
+    let diagonal = 0;
+    for (let j = 1; j <= b.length; j += 1) {
+      const above = row[j];
+      row[j] = ch === b[j - 1] ? diagonal + 1 : Math.max(row[j], row[j - 1]);
+      diagonal = above;
+    }
+  }
+  return row[b.length];
+}
+const covers = (preview, sentence) => {
+  const want = bare(sentence);
+  return common(bare(preview), want) >= want.length * 0.7;
+};
 
 // 邊講邊打只往後加字，不改已經打進框的字：預覽每 0.5 秒整句重認，前面的字常常改口（今天天器 → 今天天氣），
 // 照新的預覽把框裡的字刪掉重打，一句話會被反白重貼十幾次（11/08 使用者：「講一句話連續被整理了 N 遍」）。

@@ -122,10 +122,10 @@ export function heardText(parts = [], previews = []) {
 //   confirmedOnly 不開（CubeLV 按著講）：一開口就跟著出字，講完才標是誰講的；別人講的說「別人在講話」。
 //   confirmedOnly 開（CubeLV 一直聽，2026-10-27 使用者：一直跳「聽到」很煩，確認是我的才跳）：這段有句子轉好才出來，
 //     接著講的那句，上一句是你的才帶預覽；別人講的不跳。
-//   hearing 關（Mac 小程式：小框只寫畫面上看不到的事，見 core/bubble.mjs）：講話中、別人的聲音都不跳，只有停下來整理的原稿。
+//     Mac 小程式也開（小框只寫畫面上看不到的事，見 core/bubble.mjs）：heard 只給確定是你講的、框裡還看不到的字
+//     （講話中比過聲紋的那句預覽也算），字都在框裡、別人在講就給空的，不跳。
 //   回傳 { state: 'working' | 'hearing' | 'ignored', text, speaker }，null 就不顯示「聽到」（正在顯示就收）。
-export function speechBubble({ heard = '', live = '', working = '', speaking = false, speaker = '', ignored, lastMine = false, confirmedOnly = false, hearing = true } = {}) {
-  if (!hearing) return working && !speaking ? { state: 'working', text: working, speaker: '' } : null;
+export function speechBubble({ heard = '', live = '', working = '', speaking = false, speaker = '', ignored, lastMine = false, confirmedOnly = false } = {}) {
   if (ignored !== undefined && !confirmedOnly) return { state: 'ignored', text: ignored, speaker: '' };
   if (working && !speaking) return { state: 'working', text: working, speaker: '' };
   if (confirmedOnly) {

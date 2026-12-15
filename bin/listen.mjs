@@ -18,8 +18,8 @@
 //   - 字先進輸入框（規則在核心 core/draft.mjs）：講話中就把本機預覽認到的字打進游標所在的輸入框（speed.live），只往後加字不改前面的，
 //     AI 整理好再把那段一次換掉（預覽少一截或沒有預覽的句子，準的轉寫回來先寫，speed.draft）；想送就直接送，不用等。已經送出、自己改過、游標移走、換了 app 就不再改。
 //     游標不在輸入框、選取了字、開頭講「指令」時不先寫，照原本整理好才寫。
-//   - 游標旁的小框（app/ui.js）只寫畫面上看不到的事：游標不在輸入框時這段寫到哪（整理中＋原稿 → 已貼上）、語音指令做到哪、
-//     找不到地方寫、出錯。講話中、別人的聲音、游標在框裡（字在框裡看得到）都不出。
+//   - 游標旁的小框（app/ui.js）只寫畫面上看不到的事：確定是你講的、還沒進框的字（講話中聲紋還沒到邊講邊打、游標不在輸入框）、
+//     游標不在輸入框時這段寫到哪（整理中＋原稿 → 已貼上）、語音指令做到哪、找不到地方寫、出錯。別人的聲音、已經打進框的字都不出。
 //   每次貼上 log 記一行「速度：講完到貼上 X 秒（字回來、整理好、貼上各花多少）」（只記 log，小框不顯示秒數）。
 //
 // 轉寫引擎看設定檔（bin/config.mjs）：local 本機 SenseVoice、openai 自己的 key（預設 gpt-transcribe 一般轉寫，
@@ -53,7 +53,7 @@ import { createVocabAuto } from './vocab-auto.mjs';
 import { finishText, isSpeech, withSpacing } from './text.mjs';
 // 一段話講完之後怎麼處理、幾句合成一段、小框的階段：都在核心（網頁版、平行沙盒同一份），這裡只接 Mac 的接頭
 import { judgeInField, judgeUtterance, pickTarget, planOutput } from '../core/flow.mjs';
-import { createSegmenter, speechBubble } from '../core/segment.mjs';
+import { createSegmenter, heardText, speechBubble } from '../core/segment.mjs';
 import { createDraftWriter } from '../core/draft.mjs';
 import { bubbleContent, stepText } from '../core/bubble.mjs';
 import { runAgent } from '../core/agent.mjs';
@@ -147,12 +147,12 @@ const ZH = /^zh/i.test(LANG);
 let bubbleKey = '';
 let lastAnchor = null;
 const bubbleOn = () => config.speed.bubble && (appMode || !!process.env.VOICE_DICTATION_HUD);
-function bubble(state, { text = '', detail = '' } = {}) {
+function bubble(state, { text = '', detail = '', speaker = '' } = {}) {
   if (!bubbleOn()) return;
-  const key = `${state}|${text}|${detail}|${JSON.stringify(lastAnchor)}`;
+  const key = `${state}|${text}|${detail}|${speaker}|${JSON.stringify(lastAnchor)}`;
   if (key === bubbleKey) return;
   bubbleKey = key;
-  const content = state === 'hide' ? null : bubbleContent({ state, text, detail }, ZH ? 'zh' : 'en');
+  const content = state === 'hide' ? null : bubbleContent({ state, text, detail, speaker }, ZH ? 'zh' : 'en');
   emit({ type: 'bubble', state, ...(content ?? {}), at: lastAnchor });
 }
 
@@ -468,6 +468,9 @@ function endTurn(turn, how) {
   if (verdict.pass) {
     log(`${how} ${sec.toFixed(1)} 秒（${loud}），送去轉寫${audioFile ? `（音檔 ${audioFile}）` : ''}`);
     queueTurn();
+    // 判過是你的：準的字回來之前，還沒進框的預覽寫在小框
+    mineTurns.add(currentTurn);
+    showHeard();
   } else {
     stageAudio();
     engine.skip?.();
@@ -528,10 +531,10 @@ function speechStarted() {
 // ---- 講話中的即時預覽：本機 SenseVoice 每多 0.5 秒聲音認一次目前這句。游標在框裡就直接打進框（speed.live），不然寫在游標旁的小框 ----
 
 const PREVIEW_STEP_BYTES = 24000; // 0.5 秒（24 kHz、16-bit）
-const LIVE_MIN_BYTES = 48000; // 講滿 1 秒才開始打：別人短短一聲（Yeah、Okay）、雜音不會先打進框
-const LIVE_MAX_CHECK_BYTES = 288000; // 講了 6 秒聲紋還不夠像你：這句不再比，講完照草稿寫
-// 聲紋要這麼像你才邊講邊打。放行的門檻是 0.3，但 11/04 實測轉出來是空的雜音就在 0.31～0.37、你講的 0.43～0.83；
-// 沒到就只是先不打，這句講完照樣寫
+const LIVE_MIN_BYTES = 48000; // 講滿 1 秒才比聲紋：別人短短一聲（Yeah、Okay）、雜音不會先打進框、不跳小框
+const LIVE_CHECK_BYTES = 288000; // 講話中比聲紋用最近 6 秒的聲音，每次預覽都比，直到夠像你（講得再長都一直比，不只看開頭）
+// 聲紋要這麼像你才邊講邊打。放行的門檻是 0.3，但實測轉出來是空的雜音就在 0.31～0.37、你講的 0.43～0.83；
+// 過了放行門檻、還沒到這裡的句子，字寫在小框（確定是你講的、框裡還看不到），講完照樣寫進框
 const LIVE_MIN_SCORE = 0.42;
 let currentTurn = 0; // 第幾句（開口一次加一）
 let turnAudio = []; // 這句到目前的聲音
@@ -541,18 +544,29 @@ let previewBusy = false;
 let finalTurn = 0; // 雲端轉寫已經回來的最後一句；比它舊的預覽不再顯示
 const previews = new Map(); // 第幾句 → 預覽的字（雲端的字回來就拿掉）
 let liveTurn = 0; // 比過聲紋、可以邊講邊打的那句
+const mineTurns = new Set(); // 確定是你講的句子（講話中比過聲紋、或切句時判過）：字還沒進框就寫在小框
 
 const liveOn = () => !!previewer && !!config.speed.draft && !!config.speed.live && aiReady();
 
-// 這句認到的字打進框（核心 core/draft.mjs 的 preview；游標不在框裡它會寫不進去，這句就不再試）
-function typeLive(turnNo, text, pcm) {
-  if (!liveOn() || pcm.length < LIVE_MIN_BYTES) return;
-  if (voiceprint?.enrolled() && liveTurn !== turnNo) {
-    if (pcm.length > LIVE_MAX_CHECK_BYTES) return;
-    const r = voiceprint.check(pcm, pcm.length / (SAMPLE_RATE * 2), { dryRun: true });
-    if (!r.pass || (r.score ?? 0) < LIVE_MIN_SCORE) return;
+// 講話中比聲紋（講滿 1 秒才比，拿最近 6 秒的聲音）：過了放行門檻就是你講的（小框寫得出來），到 LIVE_MIN_SCORE 才邊講邊打。
+// 聲紋關著、還在背景學：每句都會寫，一律算你的
+function checkLive(turnNo, pcm) {
+  if (liveTurn === turnNo || pcm.length < LIVE_MIN_BYTES) return;
+  if (!voiceprint?.enrolled()) {
+    mineTurns.add(turnNo);
     liveTurn = turnNo;
+    return;
   }
+  const recent = pcm.subarray(Math.max(0, pcm.length - LIVE_CHECK_BYTES));
+  const r = voiceprint.check(recent, recent.length / (SAMPLE_RATE * 2), { dryRun: true });
+  if (!r.pass) return;
+  mineTurns.add(turnNo);
+  if ((r.score ?? 0) >= LIVE_MIN_SCORE) liveTurn = turnNo;
+}
+
+// 這句認到的字打進框（核心 core/draft.mjs 的 preview；游標不在框裡它會寫不進去，這句就不再試）
+function typeLive(turnNo, text) {
+  if (!liveOn() || liveTurn !== turnNo) return;
   // 打進框了，小框就不用再寫這句的字
   drafts.preview(turnNo, text)?.then(() => showHeard());
 }
@@ -567,7 +581,8 @@ function schedulePreview() {
     const text = finishText(raw, { output: config.output, replacements: config.replacements });
     if (turnNo <= finalTurn || !isSpeech(text)) return;
     previews.set(turnNo, text);
-    typeLive(turnNo, text, pcm);
+    checkLive(turnNo, pcm);
+    typeLive(turnNo, text);
     showHeard();
   }, (err) => log(`即時預覽失敗：${err.message}`)).finally(() => { previewBusy = false; });
 }
@@ -577,18 +592,29 @@ function finishedPreview(turnNo) {
   const upTo = turnNo ?? (detector.speaking ? currentTurn - 1 : currentTurn);
   finalTurn = Math.max(finalTurn, upTo);
   for (const k of previews.keys()) if (k <= upTo) previews.delete(k);
+  for (const k of mineTurns) if (k <= upTo) mineTurns.delete(k);
   return upTo;
 }
 
 // 游標在輸入框：字會出現在框裡（邊講邊打、草稿，或整理好直接貼進去），看得到，小框不用寫
 const cursorInField = () => fieldEditable || drafts.typing();
 
-// 小框只寫畫面上看不到的事（見 core/bubble.mjs）：講話中、別人的聲音都不跳；
-// 游標不在輸入框時，停下來整理的原稿寫在小框（等一下會自己找框貼）。寫什麼由核心 speechBubble 決定（網頁版同一個）
+// 小框只寫畫面上看不到的事（見 core/bubble.mjs）：確定是你講的、還沒進框的字——講話中聲紋還沒到邊講邊打、游標不在輸入框時
+// 這段已經轉好的句子；游標不在輸入框時停下來整理的原稿（等一下會自己找框貼）。別人的聲音、已經打進框的字都不寫。
+// 寫什麼由核心 speechBubble 決定（confirmedOnly：確定是你的才跳，CubeLV 一直聽也是這個）
 function showHeard() {
   if (state !== 'listening') return;
-  const shown = speechBubble({ working: cursorInField() ? '' : segmenter.working() || '', speaking: detector.speaking, hearing: false });
-  if (shown) bubble(shown.state, { text: shown.text });
+  const inField = cursorInField();
+  const parts = inField ? [] : segmenter.parts();
+  // 這句的字在框裡（或正要邊講邊打進去）：看得到，不寫
+  const typed = (turn) => inField && (drafts.shows(turn) || (turn === liveTurn && liveOn()));
+  const unseen = [...previews].filter(([turn]) => mineTurns.has(turn) && !typed(turn)).map(([, text]) => text);
+  const text = heardText(parts, unseen);
+  const shown = speechBubble({
+    heard: text, live: text, working: inField ? '' : segmenter.working() || '', speaking: detector.speaking,
+    speaker: voiceprint?.enrolled() ? 'mine' : '', lastMine: true, confirmedOnly: true,
+  });
+  if (shown) bubble(shown.state, { text: shown.text, speaker: shown.speaker });
   else if (!outputQueue.length && !outputBusy) bubble('hide');
 }
 
@@ -883,6 +909,7 @@ const drafts = createDraftWriter({
     }, 6000);
     if (written?.result !== 'ok') {
       if (why === 'sentence') log(`這句沒有先寫進框：${written?.result ?? '小幫手沒回'}`);
+      if (why === 'preview') log(`講話中打不進框：${written?.result ?? '小幫手沒回'}（這句講完再寫，講話中的字寫在小框）`);
       if (why === 'preview' && !expect) fieldEditable = false; // 游標其實不在框裡（或寫不進去）：小框改寫聽到的字
       return { ok: false, reason: written?.result ?? 'no-reply', before: written?.before ?? '', idle: written?.idle };
     }

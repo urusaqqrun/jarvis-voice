@@ -102,8 +102,8 @@ test('只聽我的聲音：先從我講的話錄樣本，旁邊的人講的那�
   assert.equal(pasted.length, 5, log);
   assert.equal((log.match(/聲紋不像你/g) ?? []).length, 1, log);
   assert.ok(existsSync(join(dir, 'voiceprint.json')), '聲紋存在本機');
-  // Mac 的小框只寫畫面上看不到的事（核心 speechBubble 的 hearing 關）：講話中、旁邊的人那句都不跳
-  assert.ok(!bubbles.some((b) => b.state === 'ignored' || b.state === 'hearing'), JSON.stringify(bubbles));
+  // Mac 的小框只寫確定是你講的字（核心 speechBubble 的 confirmedOnly）：旁邊的人那句不跳、也不出現在小框裡
+  assert.ok(!bubbles.some((b) => b.state === 'ignored' || /包包|有人坐|位子/.test(`${b.title ?? ''}${b.body ?? ''}`)), JSON.stringify(bubbles));
 });
 
 test('只聽我的聲音：旁邊的人講到一半麥克風就停了（按暫停），那半句一樣比過聲紋，不送轉寫、不貼', { skip, timeout: 120_000 }, async () => {

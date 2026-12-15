@@ -155,9 +155,10 @@ test('真的講話：念出來的句子一路轉寫、整理，貼進測試視�
       if (c.live && (liveAt < 0 || liveAt > draftAt)) bad.push('講話中就要打進框');
       if (c.live) t.diagnostic(`${c.name}：講話中打進框 ${events.filter((e) => e.type === 'live').map((e) => `「${e.text}」`).join('')}`);
       if (c.live || c.unfocused) t.diagnostic(`${c.name}：小框與打進框的順序 ${events.filter((e) => e.type === 'bubble' || e.type === 'live').map((e) => (e.type === 'live' ? `[打進框「${e.text}」]` : `${e.state}${e.title ? `「${e.title}」` : ''}`)).join(' → ')}`);
-      // 游標在輸入框：字直接出現在框裡，從開口到寫好都不跳小框（小框只寫畫面上看不到的事；blur 是講完前點到別處，會自己找框貼）
+      // 游標在輸入框：字直接出現在框裡，小框只會在字還沒打進框時寫聽到的字（小框只寫畫面上看不到的事；blur 是講完前點到別處，會自己找框貼）
       const shownBubbles = events.filter((e) => e.type === 'bubble' && e.state !== 'hide');
-      if (!c.blur && !c.unfocused && shownBubbles.length) bad.push(`游標在框裡還跳小框：${shownBubbles.map((e) => e.title).join('、')}`);
+      const notHeard = shownBubbles.filter((e) => e.state !== 'hearing');
+      if (!c.blur && !c.unfocused && notHeard.length) bad.push(`游標在框裡還跳小框：${notHeard.map((e) => e.title).join('、')}`);
       // 游標不在輸入框：自己找框貼，畫面上看不到寫去哪，小框寫「整理中」和原稿、接著「已貼上」
       if (c.unfocused && !(shownBubbles.some((e) => e.state === 'working' && e.body) && shownBubbles.some((e) => e.state === 'pasted'))) {
         bad.push(`游標不在框裡要寫整理中（附原稿）、已貼上：${shownBubbles.map((e) => `${e.state}「${e.body ?? ''}」`).join('、')}`);

@@ -1,7 +1,8 @@
 // JarvisVoice 核心：講話時那個小框（Mac 是游標旁的小框，CubeLV 是頂端的 toast）有哪些階段、寫什麼字、停多久。
 // 各 App 只負責畫：bubbleContent 回 { title, body, tone, loud, busy, result, holdMs }。
-// Mac 的小框只寫畫面上看不到的事：游標不在輸入框時這段寫到哪（working＋原稿 → pasted）、語音指令（command、done、failed）、
-// 找不到地方寫（nofield、noplace）、出錯（error）；講話中、別人的聲音、游標在框裡（字在框裡看得到）都不出（segment.mjs speechBubble 的 hearing 關）。
+// Mac 的小框只寫畫面上看不到的事：確定是你講的、還沒進框的字（hearing）、游標不在輸入框時這段寫到哪（working＋原稿 → pasted）、
+// 語音指令（command、done、failed）、找不到地方寫（nofield、noplace）、出錯（error）；別人的聲音、已經打進框的字都不出
+// （segment.mjs speechBubble 的 confirmedOnly）。
 // 階段（state）：
 //   hearing：講話中，text 是聽到、還沒打進輸入框的字；speaker 是聲紋比對（mine 你說的、short 短句）。
 //            沒有字是還沒認出字（寫「聽到聲音…」），不寫「聽著」（11/08 使用者講到一半看到「聽著」，以為沒聽到）。
