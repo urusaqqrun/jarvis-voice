@@ -46,8 +46,6 @@ test('模型：已經有的不重下（不連網），網址只寫在 bin/models
   writeFileSync(join(model, 'model.int8.onnx'), 'x');
   mkdirSync(join(state, 'models', 'speaker'), { recursive: true });
   writeFileSync(join(state, 'models', 'speaker', 'campplus_zh.onnx'), 'x');
-  mkdirSync(join(state, 'models', 'vad'), { recursive: true });
-  writeFileSync(join(state, 'models', 'vad', 'silero_vad_v5.onnx'), 'x');
   const out = execFileSync(process.execPath, [join(repo, 'bin/models.mjs'), '--json'], { encoding: 'utf8', env: { ...process.env, VOICE_DICTATION_STATE_DIR: state } });
   assert.deepEqual(out.trim().split('\n').map((line) => JSON.parse(line)), [{ type: 'models', state: 'done' }]);
   assert.doesNotMatch(readFileSync(join(repo, 'install.sh'), 'utf8'), /releases\/download/);

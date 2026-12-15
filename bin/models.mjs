@@ -1,7 +1,7 @@
-// 本機要用的模型：SenseVoice-Small（本機辨識、講話中的即時預覽）、CAM++（只聽我的聲音）與 Silero VAD（聽有沒有人在講話）。
-// 模型網址只寫在這裡，install.sh 與 .app 第一次打開的設定畫面都叫這支。缺的才下載，下載到 <狀態資料夾>/models，已經有的不動。
-//   node bin/models.mjs                     全部檢查，缺的下載（終端機看得到進度）
-//   node bin/models.mjs local|speaker|vad   只管其中一個
+// 本機要用的模型：SenseVoice-Small（本機辨識、講話中的即時預覽）與 CAM++（只聽我的聲音）。模型網址只寫在這裡，
+// install.sh 與 .app 第一次打開的設定畫面都叫這支。缺的才下載，下載到 <狀態資料夾>/models，已經有的不動。
+//   node bin/models.mjs                 兩個都檢查，缺的下載（終端機看得到進度）
+//   node bin/models.mjs local|speaker   只管其中一個
 //   node bin/models.mjs --json          進度一行一個 JSON（選單列小程式讀）：
 //     { type: 'models', state: 'progress', model, done, total } … { state: 'done' } 或 { state: 'error', model, message }
 
@@ -12,7 +12,6 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_MODEL, STATE_DIR } from './config.mjs';
-import { SPEECH_MODEL } from './speech.mjs';
 import { VOICEPRINT_MODEL } from './voiceprint.mjs';
 
 const RELEASES = 'https://github.com/k2-fsa/sherpa-onnx/releases/download';
@@ -28,11 +27,6 @@ export const MODELS = {
     name: 'CAM++',
     url: `${RELEASES}/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`,
     path: join(STATE_DIR, 'models', 'speaker', VOICEPRINT_MODEL),
-  },
-  vad: {
-    name: 'Silero VAD',
-    url: `${RELEASES}/asr-models/${SPEECH_MODEL}`,
-    path: join(STATE_DIR, 'models', 'vad', SPEECH_MODEL),
   },
 };
 

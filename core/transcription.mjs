@@ -119,7 +119,7 @@ export function createTranscriber({
     log(`[transcription] ${message} ${socketState()}${extra ? ` ${extra}` : ''}`);
   };
 
-  // 句子照講的順序接起來：中文接中文直接接，英文、數字、韓文這類用空白隔開的字交界才空一格（跟寫回輸入框同一套，joinPolished）
+  // 句子照講的順序接起來：中文接中文直接接，英文、數字與中文交界才空一格（跟整理後寫回輸入框同一套，joinPolished）
   // shown：畫面上顯示的（onTranscript）。作廢的句子在後面的句子有字之前先留著，重送那句的字回來才換掉，畫面上的字不會先消失再出現
   const transcript = (shown = false) => order
     .map((id, index) => {

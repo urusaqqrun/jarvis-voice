@@ -12,14 +12,5 @@ export function onlyFiller(text) {
   return !isSpeech(String(text ?? '').replace(FILLER_EN, '').replace(FILLER_ZH, ''));
 }
 
-// 中文、日文的字（漢字、假名、注音）與中日文標點、全形字：前後不用空白
-const CJK = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Bopomofo}　-〿＀-￯]/u;
-
-// 字跟字之間用空白隔開的文字：英文、數字、韓文、越南文這類
-export const isSpacedChar = (char) => /[\p{L}\p{Nd}]/u.test(char) && !CJK.test(char);
-
-// 這個字後面接下一段要空一格：用空白隔開的文字、英文標點
-export const spaceAfter = (char) => isSpacedChar(char) || /[.,!?;:)]/.test(char);
-
-// 句尾補一個空白，下一句才不會黏在一起；中文、日文不用。
-export const withSpacing = (text) => (spaceAfter(text.slice(-1)) ? `${text} ` : text);
+// 英文句尾補一個空白，下一句才不會黏在一起；中文不用。
+export const withSpacing = (text) => (/[A-Za-z0-9.,!?;:)]$/.test(text) ? `${text} ` : text);

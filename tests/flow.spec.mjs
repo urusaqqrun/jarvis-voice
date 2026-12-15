@@ -136,7 +136,7 @@ test('幾句合成一段：停滿 pauseMs 才交出去；提早整理好、停�
   assert.equal(late.length, 2);
 });
 
-test('講話中的小框（Mac、CubeLV 同一個 speechBubble）：預設一開口就跟著出字；confirmedOnly（CubeLV 一直聽、Mac）確認是你講的才跳，Mac 只給框裡還看不到的字', () => {
+test('講話中的小框（Mac、CubeLV 同一個 speechBubble）：預設一開口就跟著出字；confirmedOnly（CubeLV 一直聽）確認是你講的才跳', () => {
   const b = core.speechBubble;
   // 預設：一開口就出，預覽跟著跑；講話中不標是誰，講完才標；停一下先整理照常出
   assert.deepEqual(b({ heard: '', live: '', speaking: true }), { state: 'hearing', text: '', speaker: '' });
@@ -155,16 +155,12 @@ test('講話中的小框（Mac、CubeLV 同一個 speechBubble）：預設一開
   assert.deepEqual(only({ heard: '打開台積電', live: '打開台積電的個股資訊頁', lastMine: true, speaking: true, speaker: 'mine' }), { state: 'hearing', text: '打開台積電的個股資訊頁', speaker: 'mine' });
   assert.deepEqual(only({ heard: '打開台積電', live: '打開台積電今天晚餐吃什麼', lastMine: false, speaking: true }), { state: 'hearing', text: '打開台積電', speaker: '' });
   assert.deepEqual(only({ heard: '打開市集', working: '打開市集', speaking: false }), { state: 'working', text: '打開市集', speaker: '' });
-  // Mac（confirmedOnly，heard 只給確定是你、框裡還看不到的字）：講話中聲紋確定是你、還沒打進框就跳；字都在框裡、別人在講給空的就不跳
-  const mac = (text, extra = {}) => only({ heard: text, live: text, lastMine: true, speaker: 'mine', ...extra });
-  assert.deepEqual(mac('打開台積', { speaking: true }), { state: 'hearing', text: '打開台積', speaker: 'mine' });
-  assert.equal(mac('', { speaking: true }), null);
-  assert.equal(mac('', { ignored: '今天晚餐吃什麼', speaking: false }), null);
-  assert.deepEqual(mac('打開市集', { working: '打開市集', speaking: false }), { state: 'working', text: '打開市集', speaker: '' });
 });
 
 test('小框：每個階段的標題、內文、顏色、停多久；三種語言；聲紋還在背景學不標也不說還要講多久；太長只留最後的字', () => {
   assert.deepEqual(core.bubbleContent({ state: 'hearing' }, 'zh'), { title: '聽到聲音…', body: '', tone: 'blue', loud: false, busy: false, result: false, holdMs: null });
+  assert.equal(core.bubbleContent({ state: 'hearing', typing: true }, 'zh').title, '邊講邊打');
+  assert.equal(core.bubbleContent({ state: 'hearing', text: '打開', typing: true }, 'zh').title, '聽到');
   assert.equal(core.bubbleContent({ state: 'hearing', text: '打開' }, 'zh').title, '聽到');
   assert.equal(core.bubbleContent({ state: 'hearing', text: '打開', speaker: 'mine' }, 'zh').title, '你說的');
   const learning = core.bubbleContent({ state: 'hearing', text: '打開', speaker: 'enrolling', enrollSeconds: 6.2 }, 'zh');

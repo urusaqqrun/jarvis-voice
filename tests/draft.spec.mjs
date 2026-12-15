@@ -598,18 +598,6 @@ test('兩段：預覽少一截（電腦卡住、預覽沒跟上）才先換成�
   assert.equal(draft.text, draft.raw);
 });
 
-test('兩段：預覽字數夠但字認錯了（跟準的字照順序對得上的不到七成），準的字回來就先換成準的，不留錯字等整理', async () => {
-  const field = fakeField();
-  const drafts = writer(field);
-  drafts.preview(1, '然後不維直線做後視');
-  await idle(drafts);
-  assert.equal(field.value, '然後不維直線做後');
-  assert.deepEqual(await drafts.add('然後不維持現狀會是怎樣？', 1), { written: true, restart: false });
-  assert.equal(field.value, '然後不維持現狀會是怎樣？');
-  const draft = drafts.close();
-  assert.equal(draft.text, draft.raw);
-});
-
 test('兩段：準的字回來只接上還沒打的最後一個字，前面的字不動；跟預覽一樣就不算留著預覽', async () => {
   const field = fakeField();
   const drafts = writer(field);

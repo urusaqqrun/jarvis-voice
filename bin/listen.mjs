@@ -18,8 +18,7 @@
 //   - 字先進輸入框（規則在核心 core/draft.mjs）：講話中就把本機預覽認到的字打進游標所在的輸入框（speed.live），只往後加字不改前面的，
 //     AI 整理好再把那段一次換掉（預覽少一截或沒有預覽的句子，準的轉寫回來先寫，speed.draft）；想送就直接送，不用等。已經送出、自己改過、游標移走、換了 app 就不再改。
 //     游標不在輸入框、選取了字、開頭講「指令」時不先寫，照原本整理好才寫。
-//   - 游標旁的小框（app/ui.js）只寫畫面上看不到的事：確定是你講的、還沒進框的字（講話中聲紋還沒到邊講邊打、游標不在輸入框）、
-//     游標不在輸入框時這段寫到哪（整理中＋原稿 → 已貼上）、語音指令做到哪、找不到地方寫、出錯。別人的聲音、已經打進框的字都不出。
+//   - 游標旁的小框（app/ui.js）：寫聽到、還沒進輸入框的字（本機 SenseVoice 預覽）；字都已經打進框就只寫狀態（邊講邊打、整理中、已整理）。指令、出錯照舊。
 //   每次貼上 log 記一行「速度：講完到貼上 X 秒（字回來、整理好、貼上各花多少）」（只記 log，小框不顯示秒數）。
 //
 // 轉寫引擎看設定檔（bin/config.mjs）：local 本機 SenseVoice、openai 自己的 key（預設 gpt-transcribe 一般轉寫，
@@ -30,8 +29,8 @@
 // 測試選項：--file <音檔> 用音檔代替麥克風、讀完收尾結束；--dry-paste 只印不貼；--always 不看前景 app；
 // --pid <pid> 配 --file：只寫進這個 app（端到端測試的測試視窗），讀它的上下文、它到最前面才貼，不會貼到別的 app。
 
-import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { createAx } from './ax.mjs';
@@ -42,7 +41,6 @@ import { DEFAULT_MODELS, PROVIDER_NAMES, editSegment, service } from './editor.m
 import { DEFAULT_URLS } from '../core/providers.mjs';
 import { createBatchEngine } from './engines/batch.mjs';
 import { createLocalEngine, createPreviewer } from './engines/local.mjs';
-import { SPEECH_MODEL, createSpeechDetector } from './speech.mjs';
 import { VOICEPRINT_MODEL, createVoiceprintFilter } from './voiceprint.mjs';
 import { createAudioDebug } from './audio-debug.mjs';
 import { createRealtimeEngine, accountConnector, openaiConnector, parallelSandboxConnector } from './engines/realtime.mjs';
@@ -147,12 +145,12 @@ const ZH = /^zh/i.test(LANG);
 let bubbleKey = '';
 let lastAnchor = null;
 const bubbleOn = () => config.speed.bubble && (appMode || !!process.env.VOICE_DICTATION_HUD);
-function bubble(state, { text = '', detail = '', speaker = '' } = {}) {
+function bubble(state, { text = '', detail = '', speaker = '', typing = false } = {}) {
   if (!bubbleOn()) return;
-  const key = `${state}|${text}|${detail}|${speaker}|${JSON.stringify(lastAnchor)}`;
+  const key = `${state}|${text}|${detail}|${speaker}|${typing}|${JSON.stringify(lastAnchor)}`;
   if (key === bubbleKey) return;
   bubbleKey = key;
-  const content = state === 'hide' ? null : bubbleContent({ state, text, detail, speaker }, ZH ? 'zh' : 'en');
+  const content = state === 'hide' ? null : bubbleContent({ state, text, detail, speaker, typing }, ZH ? 'zh' : 'en');
   emit({ type: 'bubble', state, ...(content ?? {}), at: lastAnchor });
 }
 
@@ -193,7 +191,6 @@ function announceSettings() {
     draft: !!config.speed.draft,
     autoFocus: config.autoFocus,
     commands: config.commands,
-    echoCancel: config.echoCancel,
     decider: deciderName,
     account: { loggedIn: !!account, email: account?.email ?? '' },
     voiceprint: { enabled: !!config.voiceprint.enabled, ready: !!voiceprint, enrolled: !!voiceprint?.enrolled() },
@@ -287,11 +284,8 @@ function reloadConfigIfChanged() {
   // （10/25 詞彙表自動加詞在講話中途換引擎，那句講了 1.9 秒只轉到 1.4 秒）
   if (detector.speaking || detector.starting || pendingBytes) return;
   configStamp = stamp;
-  const echoBefore = config.echoCancel;
   ({ config, error: configError } = loadConfig());
   configStamp = configMtime(config);
-  // 選單切了「濾掉電腦播的聲音」：重開收音換小幫手
-  if (config.echoCancel !== echoBefore) reopenCapture = true;
   startEngine();
 }
 
@@ -345,13 +339,9 @@ let captureRetryAt = 0;
 // 斷句與開口前 0.4 秒的預錄都在核心（core/turns.mjs 的 TurnSplitter，跟 網頁版、平行沙盒同一份）
 let splitter = new TurnSplitter();
 let detector = splitter.detector;
-// 聽有沒有人在講話的語音模型（bin/speech.mjs）：每批告訴斷句像不像人聲，開口之後小聲下來過不了音量門檻也算還在講；沒裝模型是 null，只看音量
-let speechDetector = null;
 let pendingChunks = [];
 let pendingBytes = 0;
 let carry = Buffer.alloc(0);
-// 濾掉電腦播的聲音的小幫手交兩聲道交錯：第 1 聲道送去轉寫、第 2 聲道給斷句（bin/echo/capture.swift）；只收麥克風的小幫手、ffmpeg 交單聲道
-let captureChannels = 1;
 let sentSamples = 0;
 let lastSpeechAt = 0;
 let lastVoiceAt = 0; // 最後一次真的聽到人聲（算一段講完了沒）
@@ -399,7 +389,6 @@ function trackLevel(samples) {
   if (levelPeak === 0) notes.push('完全沒聲音，多半是剛給麥克風權限前就開了，重開麥克風');
   if (levelPeak >= 0.99) notes.push('有爆音（音量到頂），轉寫可能會錯');
   if (detector.shortBlips) notes.push(`${detector.shortBlips} 次聲音不到 0.18 秒，當雜音沒算成一句`);
-  if (detector.quietSpeech) notes.push(`${(detector.quietSpeech / 10).toFixed(1)} 秒講話中音量沒過門檻、語音偵測聽得出還在講`);
   const gotSec = receivedBytes / (SAMPLE_RATE * 2);
   const wallSec = (Date.now() - levelSince) / 1000;
   if (wallSec - gotSec > 0.5) notes.push(`這 ${wallSec.toFixed(1)} 秒只收到 ${gotSec.toFixed(1)} 秒聲音`);
@@ -416,22 +405,19 @@ function trackLevel(samples) {
   // 權限詢問還沒按允許時開的麥克風，允許之後也一直收到 0：重開一次就好
   if (levelPeak === 0) reopenCapture = true;
   detector.shortBlips = 0;
-  detector.quietSpeech = 0;
   levelPeak = 0;
   levelSince = Date.now();
   return peak;
 }
 
-// chunk 是這 0.1 秒要送去轉寫的聲音；detect 是同一段時間給斷句判斷有沒有人在講話的（濾掉電腦播的聲音時小幫手的第 2 聲道，其他時候沒有）
-function takeBatch(chunk, detect) {
+function takeBatch(chunk) {
   audioDebug.mic(chunk);
   const samples = new Int16Array(chunk.buffer, chunk.byteOffset, chunk.length / 2);
   const peak = trackLevel(samples);
   const startMs = sentSamples / 24;
   sentSamples += samples.length;
   const wasSpeaking = detector.speaking;
-  const speech = speechDetector?.push(detect ?? samples);
-  const { audio, turn, tentative, resumed } = splitter.push(samples, startMs, detect, speech);
+  const { audio, turn, tentative, resumed } = splitter.push(samples, startMs);
   takeAudio(audio);
   if (detector.speaking) lastSpeechAt = Date.now();
   if ((detector.speaking || turn) && detector.lastVoiced) lastVoiceAt = Date.now();
@@ -453,36 +439,30 @@ function takeBatch(chunk, detect) {
     turnVerdict = null;
     if (engine.discard?.()) log('停 0.4 秒先送的轉寫作廢：又開口了');
   }
-  if (turn) endTurn(turn, '切出一句');
-}
-
-// 一句講完（停頓夠久切出來，或停麥克風時講到一半的那句）：比過聲紋像你才送去轉寫，不像就不轉寫、小框說別人在講話。how 記 log 用
-function endTurn(turn, how) {
-  const sec = (turn.endMs - turn.startMs) / 1000;
-  // 停 0.4 秒時已經算過這句的聲紋（之後沒再開口，聲音一樣）：直接記，不再算一次
-  const verdict = judgeTurn(sec, turnVerdict?.v);
-  turnVerdict = null;
-  const loud = `最大音量 ${turnPeak.toFixed(3)}${turnPeak >= 0.99 ? '，爆音' : ''}`;
-  turnPeak = 0;
-  const audioFile = audioDebug.turn(turnAudio, { verdict: verdict.verdict ?? (verdict.pass ? 'pass' : 'other'), sec });
-  if (verdict.pass) {
-    log(`${how} ${sec.toFixed(1)} 秒（${loud}），送去轉寫${audioFile ? `（音檔 ${audioFile}）` : ''}`);
-    queueTurn();
-    // 判過是你的：準的字回來之前，還沒進框的預覽寫在小框
-    mineTurns.add(currentTurn);
-    showHeard();
-  } else {
-    stageAudio();
-    engine.skip?.();
-    // 別人的聲音不跳小框；log 記下本機預覽聽到的字（看得到擋了什麼）
-    const heard = previews.get(currentTurn) ?? '';
-    if (audioFile) log(`擋掉的這句：音檔 ${audioFile}，本機預覽聽到「${heard}」`);
-    finishedPreview(currentTurn);
-    void drafts.drop(currentTurn);
-    showHeard();
+  if (turn) {
+    const sec = (turn.endMs - turn.startMs) / 1000;
+    // 停 0.4 秒時已經算過這句的聲紋（之後沒再開口，聲音一樣）：直接記，不再算一次
+    const verdict = judgeTurn(sec, turnVerdict?.v);
+    turnVerdict = null;
+    const loud = `最大音量 ${turnPeak.toFixed(3)}${turnPeak >= 0.99 ? '，爆音' : ''}`;
+    turnPeak = 0;
+    const audioFile = audioDebug.turn(turnAudio, { verdict: verdict.verdict ?? (verdict.pass ? 'pass' : 'other'), sec });
+    if (verdict.pass) {
+      log(`切出一句 ${sec.toFixed(1)} 秒（${loud}），送去轉寫${audioFile ? `（音檔 ${audioFile}）` : ''}`);
+      queueTurn();
+    } else {
+      stageAudio();
+      engine.skip?.();
+      // 小框寫「別人在講話，這句不轉寫」，附上本機預覽聽到的字（看得到擋了什麼）
+      const heard = previews.get(currentTurn) ?? '';
+      if (audioFile) log(`擋掉的這句：音檔 ${audioFile}，本機預覽聽到「${heard}」`);
+      finishedPreview(currentTurn);
+      void drafts.drop(currentTurn);
+      showHeard(heard);
+    }
+    turnAudio = [];
+    turnAudioBytes = 0;
   }
-  turnAudio = [];
-  turnAudioBytes = 0;
 }
 
 // ---- 只聽使用者的聲音（聲紋，bin/voiceprint.mjs、core/voiceprint.mjs）----
@@ -499,8 +479,12 @@ function startVoiceprint() {
   voiceprint = enabled ? createVoiceprintFilter({
     model: join(STATE_DIR, 'models', 'speaker', VOICEPRINT_MODEL), file: VOICEPRINT_FILE, threshold, minSeconds, shortThreshold, log,
   }) : null;
+  lastSpeaker = '';
   if (voiceprint) log(voiceprint.enrolled() ? '只聽你的聲音：開（聲紋已錄好）' : '只聽你的聲音：開，從你講的話在背景學你的聲音（學好之前照常轉寫）');
 }
+
+// 小框的小標籤寫是誰講的：最後一句比過聲紋的結果（mine 你說的、short 短句；聲紋還在背景學的時候不標）
+let lastSpeaker = '';
 
 // 這句是不是使用者講的：還在錄樣本、太短、像使用者都放行；不像就不轉寫。v：停 0.4 秒時算好的聲紋
 function judgeTurn(sec, v = null) {
@@ -512,6 +496,7 @@ function judgeTurn(sec, v = null) {
     announceSettings();
   } else if (r.verdict === 'other') log(`聲紋不像你（相似度 ${r.score.toFixed(2)}，${sec.toFixed(1)} 秒，${r.ms} ms）：這句不轉寫`);
   else if (r.score !== null) log(`聲紋：${r.verdict === 'short' ? '短句，是你' : '是你'}（相似度 ${r.score.toFixed(2)}，${r.ms} ms）`);
+  if (r.pass) lastSpeaker = r.verdict === 'enrolled' ? 'mine' : r.verdict === 'enrolling' ? '' : r.verdict;
   return r;
 }
 
@@ -531,10 +516,10 @@ function speechStarted() {
 // ---- 講話中的即時預覽：本機 SenseVoice 每多 0.5 秒聲音認一次目前這句。游標在框裡就直接打進框（speed.live），不然寫在游標旁的小框 ----
 
 const PREVIEW_STEP_BYTES = 24000; // 0.5 秒（24 kHz、16-bit）
-const LIVE_MIN_BYTES = 48000; // 講滿 1 秒才比聲紋：別人短短一聲（Yeah、Okay）、雜音不會先打進框、不跳小框
-const LIVE_CHECK_BYTES = 288000; // 講話中比聲紋用最近 6 秒的聲音，每次預覽都比，直到夠像你（講得再長都一直比，不只看開頭）
-// 聲紋要這麼像你才邊講邊打。放行的門檻是 0.3，但實測轉出來是空的雜音就在 0.31～0.37、你講的 0.43～0.83；
-// 過了放行門檻、還沒到這裡的句子，字寫在小框（確定是你講的、框裡還看不到），講完照樣寫進框
+const LIVE_MIN_BYTES = 48000; // 講滿 1 秒才開始打：別人短短一聲（Yeah、Okay）、雜音不會先打進框
+const LIVE_MAX_CHECK_BYTES = 288000; // 講了 6 秒聲紋還不夠像你：這句不再比，講完照草稿寫
+// 聲紋要這麼像你才邊講邊打。放行的門檻是 0.3，但 11/04 實測轉出來是空的雜音就在 0.31～0.37、你講的 0.43～0.83；
+// 沒到就只是先不打，這句講完照樣寫
 const LIVE_MIN_SCORE = 0.42;
 let currentTurn = 0; // 第幾句（開口一次加一）
 let turnAudio = []; // 這句到目前的聲音
@@ -544,29 +529,18 @@ let previewBusy = false;
 let finalTurn = 0; // 雲端轉寫已經回來的最後一句；比它舊的預覽不再顯示
 const previews = new Map(); // 第幾句 → 預覽的字（雲端的字回來就拿掉）
 let liveTurn = 0; // 比過聲紋、可以邊講邊打的那句
-const mineTurns = new Set(); // 確定是你講的句子（講話中比過聲紋、或切句時判過）：字還沒進框就寫在小框
 
 const liveOn = () => !!previewer && !!config.speed.draft && !!config.speed.live && aiReady();
 
-// 講話中比聲紋（講滿 1 秒才比，拿最近 6 秒的聲音）：過了放行門檻就是你講的（小框寫得出來），到 LIVE_MIN_SCORE 才邊講邊打。
-// 聲紋關著、還在背景學：每句都會寫，一律算你的
-function checkLive(turnNo, pcm) {
-  if (liveTurn === turnNo || pcm.length < LIVE_MIN_BYTES) return;
-  if (!voiceprint?.enrolled()) {
-    mineTurns.add(turnNo);
-    liveTurn = turnNo;
-    return;
-  }
-  const recent = pcm.subarray(Math.max(0, pcm.length - LIVE_CHECK_BYTES));
-  const r = voiceprint.check(recent, recent.length / (SAMPLE_RATE * 2), { dryRun: true });
-  if (!r.pass) return;
-  mineTurns.add(turnNo);
-  if ((r.score ?? 0) >= LIVE_MIN_SCORE) liveTurn = turnNo;
-}
-
 // 這句認到的字打進框（核心 core/draft.mjs 的 preview；游標不在框裡它會寫不進去，這句就不再試）
-function typeLive(turnNo, text) {
-  if (!liveOn() || liveTurn !== turnNo) return;
+function typeLive(turnNo, text, pcm) {
+  if (!liveOn() || pcm.length < LIVE_MIN_BYTES) return;
+  if (voiceprint?.enrolled() && liveTurn !== turnNo) {
+    if (pcm.length > LIVE_MAX_CHECK_BYTES) return;
+    const r = voiceprint.check(pcm, pcm.length / (SAMPLE_RATE * 2), { dryRun: true });
+    if (!r.pass || (r.score ?? 0) < LIVE_MIN_SCORE) return;
+    liveTurn = turnNo;
+  }
   // 打進框了，小框就不用再寫這句的字
   drafts.preview(turnNo, text)?.then(() => showHeard());
 }
@@ -581,8 +555,7 @@ function schedulePreview() {
     const text = finishText(raw, { output: config.output, replacements: config.replacements });
     if (turnNo <= finalTurn || !isSpeech(text)) return;
     previews.set(turnNo, text);
-    checkLive(turnNo, pcm);
-    typeLive(turnNo, text);
+    typeLive(turnNo, text, pcm);
     showHeard();
   }, (err) => log(`即時預覽失敗：${err.message}`)).finally(() => { previewBusy = false; });
 }
@@ -592,52 +565,44 @@ function finishedPreview(turnNo) {
   const upTo = turnNo ?? (detector.speaking ? currentTurn - 1 : currentTurn);
   finalTurn = Math.max(finalTurn, upTo);
   for (const k of previews.keys()) if (k <= upTo) previews.delete(k);
-  for (const k of mineTurns) if (k <= upTo) mineTurns.delete(k);
   return upTo;
 }
 
-// 游標在輸入框：字會出現在框裡（邊講邊打、草稿，或整理好直接貼進去），看得到，小框不用寫
-const cursorInField = () => fieldEditable || drafts.typing();
-
-// 小框只寫畫面上看不到的事（見 core/bubble.mjs）：確定是你講的、還沒進框的字——講話中聲紋還沒到邊講邊打、游標不在輸入框時
-// 這段已經轉好的句子；游標不在輸入框時停下來整理的原稿（等一下會自己找框貼）。別人的聲音、已經打進框的字都不寫。
-// 寫什麼由核心 speechBubble 決定（confirmedOnly：確定是你的才跳，CubeLV 一直聽也是這個）
-function showHeard() {
+// 小框顯示目前聽到的：寫什麼由核心 speechBubble 決定（網頁版同一個）。Mac 不開 confirmedOnly：一開口就跟著出字，
+// 講完比過聲紋才標「你說的」，別人講的說「別人在講話」（附上聽到的字）。ignored：剛切完的這句聲紋不像你時，本機預覽聽到的字
+// 游標在框裡（寫了草稿、正在邊講邊打，或游標在框裡等著打）：已經打進框的句子不再寫一次，還沒進框的（講不到 1 秒、聲紋還沒比夠、
+// 預覽還沒打上去）寫在小框，講話中一定看得到聽到的字（11/08 使用者：講到一半變成「聽著」，不知道有沒有聽到）；
+// 字都在框裡就寫「邊講邊打」。游標不在框裡照舊寫這段聽到的全部
+function showHeard(ignored) {
   if (state !== 'listening') return;
-  const inField = cursorInField();
+  const inField = drafts.typing() || (liveOn() && fieldEditable);
   const parts = inField ? [] : segmenter.parts();
-  // 這句的字在框裡（或正要邊講邊打進去）：看得到，不寫
-  const typed = (turn) => inField && (drafts.shows(turn) || (turn === liveTurn && liveOn()));
-  const unseen = [...previews].filter(([turn]) => mineTurns.has(turn) && !typed(turn)).map(([, text]) => text);
-  const text = heardText(parts, unseen);
+  const pending = [...previews].filter(([turn]) => !(inField && drafts.shows(turn))).map(([, text]) => text);
   const shown = speechBubble({
-    heard: text, live: text, working: inField ? '' : segmenter.working() || '', speaking: detector.speaking,
-    speaker: voiceprint?.enrolled() ? 'mine' : '', lastMine: true, confirmedOnly: true,
+    heard: heardText(parts),
+    live: heardText(parts, pending),
+    working: segmenter.working() || '',
+    speaking: detector.speaking,
+    // 聲紋還在背景學的時候不標是誰講的（core/voiceprint.mjs：沒有建立聲紋這一步）
+    speaker: voiceprint?.enrolled() ? lastSpeaker : '',
+    ignored,
   });
-  if (shown) bubble(shown.state, { text: shown.text, speaker: shown.speaker });
+  if (shown) {
+    const text = shown.state === 'working' && inField ? '' : shown.text;
+    bubble(shown.state, { text, speaker: shown.speaker, typing: inField && !text && drafts.shows(currentTurn) });
+  }
   else if (!outputQueue.length && !outputBusy) bubble('hide');
 }
 
-// 收音交來的一段 PCM16（captureChannels 聲道交錯）拆開交給 takeBatch
-function takeCaptured(data) {
-  if (captureChannels === 1) { takeBatch(Buffer.from(data)); return; }
-  const both = new Int16Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.length));
-  const heard = new Int16Array(both.length / 2);
-  const detect = new Int16Array(both.length / 2);
-  for (let i = 0; i < heard.length; i++) { heard[i] = both[2 * i]; detect[i] = both[2 * i + 1]; }
-  takeBatch(Buffer.from(heard.buffer), detect);
-}
-
-// 停麥克風時講到一半的那句：跟停頓切出來的一樣比過聲紋再送
+// 停麥克風時把講到一半的那句送出去
 function finishTurn() {
-  const frameBytes = 2 * captureChannels;
-  if (carry.length >= frameBytes) takeCaptured(carry.subarray(0, carry.length - (carry.length % frameBytes)));
+  if (carry.length >= 2) takeBatch(Buffer.from(carry.subarray(0, carry.length - (carry.length % 2))));
   carry = Buffer.alloc(0);
   const { audio, turn } = splitter.finish();
   if (turn) {
+    log(`麥克風停了，講到一半的那句（${((turn.endMs - turn.startMs) / 1000).toFixed(1)} 秒）送去轉寫`);
     takeAudio(audio);
-    for (const b of audio) { turnAudio.push(b); turnAudioBytes += b.length; }
-    endTurn(turn, '麥克風停了，講到一半的那句');
+    queueTurn();
   }
   turnAudio = [];
   turnAudioBytes = 0;
@@ -675,96 +640,44 @@ function logFfmpeg(line, name) {
   ffmpegNotes.set(key, note);
 }
 
-// 收麥克風用原生小幫手：ffmpeg 的 avfoundation 會掉約一成聲音
+// 收麥克風用原生小幫手（bin/mic-capture.swift，AVAudioEngine）：ffmpeg 的 avfoundation 會掉約一成聲音
 // （10/25 實測 20 秒只交出 17.9 秒，小幫手 20.0 秒），講話中間少一截、句尾變「……」。
-// 平常用 bin/mic-capture.swift（AVAudioEngine，只收麥克風）；選單「濾掉電腦播的聲音」（設定 echoCancel）開著時用
-// bin/echo/capture.swift：另外收電腦正在播的聲音，從麥克風扣掉，交兩聲道（第 1 聲道送去轉寫、第 2 聲道給斷句）。
-// 下載的 .app（app/package.sh 打的）帶著編好、簽好章的小幫手，放在原始檔旁邊，直接用；用 install.sh 裝的第一次用到時
-// 在背景編到 <狀態資料夾>/bin/（原始檔改了會重編），編好重開收音換過去。還沒編好、編不過或開不起來就先用 fallback 那個。
-const ECHO_DIR = join(import.meta.dirname, 'echo');
-// 小幫手學會的回音路徑（聲音從喇叭到麥克風怎麼走，不是聲音），一組麥克風＋喇叭一個檔，收音重開時讀回
-const ECHO_STATE_DIR = join(STATE_DIR, 'echo');
-const MIC_HELPERS = {
-  plain: {
-    file: 'mic-capture', args: [], channels: 1, label: '原生收音小幫手', fallback: '改用 ffmpeg', timeout: 180_000,
-    building: '編譯原生收音小幫手（第一次約 10 秒）',
-    sources: () => [join(import.meta.dirname, 'mic-capture.swift')],
-    build: (out) => ['/usr/bin/swiftc', ['-O', join(import.meta.dirname, 'mic-capture.swift'), '-o', out]],
-  },
-  echo: {
-    file: 'echo-capture', args: ['--echo-state', ECHO_STATE_DIR], channels: 2, label: '濾掉電腦播的聲音的收音小幫手', fallback: '先只收麥克風', timeout: 300_000,
-    building: '編譯濾掉電腦播的聲音的收音小幫手（第一次一分鐘內，編好前只收麥克風）',
-    sources: () => readdirSync(ECHO_DIR, { recursive: true }).map((f) => join(ECHO_DIR, f)),
-    build: (out) => [join(ECHO_DIR, 'build-capture.sh'), [out]],
-  },
-};
-const helperBroken = new Set(); // 這次執行編不過、開不起來過的小幫手：之後不用
-const helperBuilding = new Set();
-
-// 這支小幫手能用就回傳路徑；還沒編、原始檔改過就在背景編（編好重開收音），先回 null
-function helperPath(kind) {
-  if (helperBroken.has(kind) || helperBuilding.has(kind)) return null;
-  const helper = MIC_HELPERS[kind];
-  const bundled = join(import.meta.dirname, helper.file);
-  if (existsSync(bundled)) return bundled;
-  const built = join(STATE_DIR, 'bin', helper.file);
+// 下載的 .app（app/package.sh 打的）帶著編好、簽好章的小幫手，放在原始檔旁邊，直接用；
+// 用 install.sh 裝的第一次用 swiftc 編到 <狀態資料夾>/bin/mic-capture（原始檔改了會重編）。沒有 swiftc、編不過或開不起來就照舊用 ffmpeg。
+const MIC_HELPER_SRC = join(import.meta.dirname, 'mic-capture.swift');
+const MIC_HELPER_BUNDLED = join(import.meta.dirname, 'mic-capture');
+const MIC_HELPER = join(STATE_DIR, 'bin', 'mic-capture');
+let micHelperBroken = false; // 這次執行開不起來過：之後都用 ffmpeg
+function micHelper() {
+  if (micHelperBroken || process.env.VOICE_DICTATION_FFMPEG_CAPTURE) return null;
+  if (existsSync(MIC_HELPER_BUNDLED)) return MIC_HELPER_BUNDLED;
   try {
-    if (existsSync(built) && statSync(built).mtimeMs >= Math.max(...helper.sources().map((f) => statSync(f).mtimeMs))) return built;
+    if (existsSync(MIC_HELPER) && statSync(MIC_HELPER).mtimeMs >= statSync(MIC_HELPER_SRC).mtimeMs) return MIC_HELPER;
+    log('編譯原生收音小幫手（第一次約 10 秒）');
+    mkdirSync(join(STATE_DIR, 'bin'), { recursive: true });
+    const tmp = `${MIC_HELPER}.${process.pid}`;
+    execFileSync('/usr/bin/swiftc', ['-O', MIC_HELPER_SRC, '-o', tmp], { stdio: 'ignore', timeout: 180_000 });
+    renameSync(tmp, MIC_HELPER);
+    return MIC_HELPER;
   } catch (err) {
-    log(`${helper.label}找不到原始檔，${helper.fallback}：${err.message}`);
-    helperBroken.add(kind);
+    log(`原生收音小幫手編不起來，改用 ffmpeg：${err.message.split('\n')[0]}`);
+    micHelperBroken = true;
     return null;
   }
-  log(helper.building);
-  helperBuilding.add(kind);
-  mkdirSync(join(STATE_DIR, 'bin'), { recursive: true });
-  const tmp = `${built}.${process.pid}`;
-  const [command, args] = helper.build(tmp);
-  const build = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], timeout: helper.timeout });
-  let errText = '';
-  build.stderr.on('data', (d) => { errText = (errText + d.toString()).slice(-400); });
-  const done = (failure) => {
-    if (!helperBuilding.delete(kind)) return;
-    try {
-      if (failure) throw new Error(failure);
-      renameSync(tmp, built);
-    } catch (err) {
-      log(`${helper.label}編不起來，${helper.fallback}：${err.message}`);
-      helperBroken.add(kind);
-      return;
-    }
-    log(`${helper.label}編好了`);
-    reopenCapture = true; // 下一輪重開收音，換成這支
-  };
-  build.on('error', (err) => done(err.message));
-  build.on('close', (code, signal) => done(code === 0 ? '' : errText.trim().split('\n').at(-1) || `結束（${signal ?? code}）`));
-  return null;
-}
-
-// 這次開麥克風用哪支小幫手（{ kind, path, ...MIC_HELPERS[kind] }）；都不能用回 null，用 ffmpeg
-function micHelper() {
-  if (process.env.VOICE_DICTATION_FFMPEG_CAPTURE) return null;
-  for (const kind of config.echoCancel ? ['echo', 'plain'] : ['plain']) {
-    const path = helperPath(kind);
-    if (path) return { kind, path, ...MIC_HELPERS[kind] };
-  }
-  return null;
 }
 
 function startCapture() {
   const helper = inputFile ? null : micHelper();
   const name = helper ? '原生收音' : 'ffmpeg';
-  log(`開麥克風（${name}${helper?.kind === 'echo' ? '，濾掉電腦播的聲音' : ''}）`);
-  reopenCapture = false; // 剛開的就是現在該用的那支
+  log(`開麥克風（${name}）`);
   levelPeak = 0;
   levelSince = Date.now();
   // 尖峰門檻用底噪的 9 倍（core/turns.mjs 的 peakOverNoise）：風扇聲裡正常講話才聽得到
   splitter = new TurnSplitter({ tentativeMs: config.engine === 'openai' ? config.speed.earlyTranscribeMs : 0, peakOverNoise: MAC_PEAK_OVER_NOISE });
   detector = splitter.detector;
-  speechDetector?.reset();
   carry = Buffer.alloc(0);
   const input = inputFile ? ['-re', '-i', inputFile] : ['-f', 'avfoundation', '-i', ':default'];
-  const child = helper ? spawn(helper.path, helper.args, { stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
+  const child = helper ? spawn(helper, [], { stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
     '-hide_banner', '-loglevel', inputFile ? 'error' : 'warning', '-nostdin', ...input,
     '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'pipe:1',
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -777,17 +690,15 @@ function startCapture() {
     for (const line of d.toString().split('\n').filter(Boolean)) logFfmpeg(line, name);
   });
   lastAudioAt = Date.now() + 5000; // 剛開的麥克風要一兩秒才有聲音：多等 5 秒
-  captureChannels = helper?.channels ?? 1;
-  const batchBytes = BATCH_BYTES * captureChannels;
   child.stdout.on('data', (data) => {
     if (ffmpeg !== child) return;
     gotAudio = true;
     lastAudioAt = Date.now();
-    receivedBytes += data.length / captureChannels;
+    receivedBytes += data.length;
     carry = carry.length ? Buffer.concat([carry, data]) : data;
-    while (carry.length >= batchBytes) {
-      takeCaptured(carry.subarray(0, batchBytes));
-      carry = carry.subarray(batchBytes);
+    while (carry.length >= BATCH_BYTES) {
+      takeBatch(Buffer.from(carry.subarray(0, BATCH_BYTES)));
+      carry = carry.subarray(BATCH_BYTES);
     }
   });
   captureEnded = new Promise((resolve) => child.on('close', resolve));
@@ -797,11 +708,11 @@ function startCapture() {
     finishTurn();
     if (inputFile) return;
     const detail = errText.trim().split('\n').at(-1) || `${name}結束（${code}）`;
-    // 小幫手：麥克風裝置換了會自己結束（code 0），馬上重開；一點聲音都沒交出來就是開不起來，換 fallback 那個
+    // 小幫手：麥克風裝置換了會自己結束（code 0），馬上重開；一點聲音都沒交出來就是開不起來，改用 ffmpeg
     if (helper && gotAudio && code === 0) { captureRetryAt = Date.now() + 300; return; }
     if (helper && !gotAudio) {
-      log(`${helper.label}開不起來，${helper.fallback}：${detail}`);
-      helperBroken.add(helper.kind);
+      log(`原生收音開不起來，改用 ffmpeg：${detail}`);
+      micHelperBroken = true;
       captureRetryAt = Date.now() + 300;
       return;
     }
@@ -812,8 +723,8 @@ function startCapture() {
     if (ffmpeg !== child) return;
     ffmpeg = null;
     if (helper) {
-      log(`${helper.label}開不起來，${helper.fallback}：${err.message}`);
-      helperBroken.add(helper.kind);
+      log(`原生收音開不起來，改用 ffmpeg：${err.message}`);
+      micHelperBroken = true;
       captureRetryAt = Date.now() + 300;
       return;
     }
@@ -825,9 +736,7 @@ function startCapture() {
 function stopCapture() {
   const child = ffmpeg;
   ffmpeg = null;
-  // 先請它結束（收音小幫手會把借來的錄音裝置、電腦聲音的 tap 還給系統），1 秒還沒結束才強制砍掉
-  try { child?.kill('SIGTERM'); } catch { /* 已經結束 */ }
-  if (child) setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已經結束 */ } }, 1000).unref();
+  try { child?.kill('SIGKILL'); } catch { /* 已經結束 */ }
   finishTurn();
   audioDebug.flush();
 }
@@ -845,7 +754,7 @@ const segmenter = createSegmenter({
     const draft = drafts.current();
     return frontNow().then((front) => prepare(raw, front, signal, draft));
   },
-  onWorking: (raw) => { if (!cursorInField()) bubble('working', { text: raw }); },
+  onWorking: (raw) => bubble('working', { text: drafts.current() ? '' : raw }),
   onSegment: ({ raw, heard, prepared, earlyPolish }) => enqueueOutput({ kind: 'segment', raw, heard, prepared, earlyPolish, draft: drafts.close() }),
   log,
 });
@@ -909,7 +818,6 @@ const drafts = createDraftWriter({
     }, 6000);
     if (written?.result !== 'ok') {
       if (why === 'sentence') log(`這句沒有先寫進框：${written?.result ?? '小幫手沒回'}`);
-      if (why === 'preview') log(`講話中打不進框：${written?.result ?? '小幫手沒回'}（這句講完再寫，講話中的字寫在小框）`);
       if (why === 'preview' && !expect) fieldEditable = false; // 游標其實不在框裡（或寫不進去）：小框改寫聽到的字
       return { ok: false, reason: written?.result ?? 'no-reply', before: written?.before ?? '', idle: written?.idle };
     }
@@ -1237,8 +1145,10 @@ async function deliverDraft(item, front) {
     bubble('hide');
     return '';
   }
-  // 草稿已經在框裡：整理中、換好了框裡都看得到，不出小框
-  if (!item.prepared) item.prepared = prepare(raw, front, undefined, draft);
+  if (!item.prepared) {
+    bubble('working');
+    item.prepared = prepare(raw, front, undefined, draft);
+  }
   const prep = await item.prepared;
   const ctx = prep?.ctx ?? null;
   const plan = planOutput({ raw, result: prep?.result ?? null });
@@ -1283,7 +1193,7 @@ async function deliverDraft(item, front) {
   noteWritten({
     item, prep, ctx, front, text, raw, result, handle: draft.where.handle, startAt, doneAt,
     message: replaced ? `已換成整理後的字：${text}` : `整理後字一樣，不用換：${text}`,
-    shown: 'hide',
+    shown: replaced ? 'polished' : 'hide',
     extra: { replaced },
   });
   return '';
@@ -1298,10 +1208,9 @@ async function deliver(item, front) {
   }
   if (item.draft) return deliverDraft(item, front);
   const raw = item.kind === 'segment' ? item.raw : item.text;
-  // 一段：提早整理好的（或上次整理好、只是當時寫不進去的）直接用，不再問一次 AI。
-  // 游標不在輸入框：小框寫「整理中」和這段原稿（等一下會自己找框貼，畫面上看不到寫去哪）
+  // 一段：提早整理好的（或上次整理好、只是當時寫不進去的）直接用，不再問一次 AI
   if (item.kind === 'segment' && !item.prepared) {
-    if (!cursorInField()) bubble('working', { text: raw });
+    bubble('working', { text: raw });
     item.prepared = prepare(raw, front);
   }
   const prep = item.kind === 'segment' ? await item.prepared : null;
@@ -1324,14 +1233,11 @@ async function deliver(item, front) {
   }
   if (plan.kind !== 'write') return actOnPlan(plan, raw, front, ctx);
   const result = plan.result ?? null;
-  // 自己找框貼（游標不在輸入框）：貼好在小框說「已貼上」；游標原本就在框裡，字出現在框裡就看得到
-  let refocused = false;
   if (!inField) {
     const chosen = config.autoFocus ? await (pick ?? pickField(front.pid, plan.text, ctx)) : null;
     if (!chosen) return skipNoField(raw, ctx.field.role);
     await focusField(chosen);
     ctx = await readContext(front, { screen: false });
-    refocused = true;
   }
   const text = withSpacing(plan.text);
   writeLast(plan.text);
@@ -1352,7 +1258,6 @@ async function deliver(item, front) {
       await focusField(chosen);
       ctx = await readContext(front, { screen: false });
       pasted = await axCall('paste', { pid: front.pid, text, ask: !askedAccessibility }, 6000);
-      refocused = true;
     }
   }
   const pastedAt = Date.now();
@@ -1379,7 +1284,7 @@ async function deliver(item, front) {
     return '';
   }
   hudWrite('pasted');
-  noteWritten({ item, prep, ctx, front, text, raw, result, handle: pasted.handle, startAt: pasteStartAt, doneAt: pastedAt, message: `已貼上：${text}`, shown: refocused ? 'pasted' : 'hide' });
+  noteWritten({ item, prep, ctx, front, text, raw, result, handle: pasted.handle, startAt: pasteStartAt, doneAt: pastedAt, message: `已貼上：${text}`, shown: 'pasted' });
   return '';
 }
 
@@ -1457,6 +1362,7 @@ async function tick() {
     if (voiceprint) {
       voiceprint.reset();
       log('重錄聲紋：從你接下來講的話錄樣本（約 10 秒，照常轉寫）');
+      lastSpeaker = '';
       announceSettings();
     }
   }
@@ -1494,8 +1400,6 @@ async function main() {
   process.on('SIGINT', () => shutdown(0));
   process.on('exit', releaseLock);
   setState('standby');
-  speechDetector = createSpeechDetector({ model: join(STATE_DIR, 'models', 'vad', SPEECH_MODEL), log });
-  if (speechDetector) log('斷句：開口看音量，講話中也用語音偵測（Silero VAD），小聲下來不會被切掉');
   startEngine();
   setInterval(() => { segmenter.check(); updateWorking(); }, SEGMENT_CHECK_MS);
 

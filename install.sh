@@ -62,10 +62,6 @@ fi
 say "聲紋模型 CAM++（約 28 MB，來源 k2-fsa/sherpa-onnx）"
 node "$DIR/bin/models.mjs" speaker || say "聲紋模型沒下載成功（之後重跑 install.sh 再裝）；「只聽我的聲音」先不能用"
 
-# 聽有沒有人在講話用的語音偵測模型（Silero VAD，約 2 MB）：在吵的地方講到後面小聲下來也不會被切掉，沒有就只看音量
-say "語音偵測模型 Silero VAD（約 2 MB，來源 k2-fsa/sherpa-onnx）"
-node "$DIR/bin/models.mjs" vad || say "語音偵測模型沒下載成功（之後重跑 install.sh 再裝）；先只看音量判斷有沒有人在講話"
-
 say "設定檔：${CONFIG}（引擎 ${ENGINE}）"
 node - "$CONFIG" "$ENGINE" <<'EOF'
 const fs = require('fs');

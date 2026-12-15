@@ -1,11 +1,9 @@
 // JarvisVoice 核心：講話時那個小框（Mac 是游標旁的小框，CubeLV 是頂端的 toast）有哪些階段、寫什麼字、停多久。
 // 各 App 只負責畫：bubbleContent 回 { title, body, tone, loud, busy, result, holdMs }。
-// Mac 的小框只寫畫面上看不到的事：確定是你講的、還沒進框的字（hearing）、游標不在輸入框時這段寫到哪（working＋原稿 → pasted）、
-// 語音指令（command、done、failed）、找不到地方寫（nofield、noplace）、出錯（error）；別人的聲音、已經打進框的字都不出
-// （segment.mjs speechBubble 的 confirmedOnly）。
 // 階段（state）：
 //   hearing：講話中，text 是聽到、還沒打進輸入框的字；speaker 是聲紋比對（mine 你說的、short 短句）。
-//            沒有字是還沒認出字（寫「聽到聲音…」），不寫「聽著」（11/08 使用者講到一半看到「聽著」，以為沒聽到）。
+//            沒有字：typing 是聽到的字都已經邊講邊打進框了（寫「邊講邊打」），不然是還沒認出字（寫「聽到聲音…」），
+//            不寫「聽著」（11/08 使用者講到一半看到「聽著」，以為沒聽到）。
 //            聲紋還在背景學的時候不標、也不說還要講多久（core/voiceprint.mjs：沒有建立聲紋這一步）；
 //   ignored：聲紋不像你、這句不轉寫（text 是預覽聽到的字；CubeLV 一直聽不跳，見 segment.mjs speechBubble 的 confirmedOnly）；
 //   working：整理中（text 是轉寫原稿；字已經先進框了就不給）；pasted：已貼上；polished：框裡的草稿換成整理後的字了；
@@ -22,6 +20,7 @@ export const BUBBLE_MAX_CHARS = 84; // 內文最多三行：一行約 30 個中�
 
 const TEXT = {
   listening: ['聽到聲音…', 'Hearing you…', '聞き取り中…'],
+  typing: ['邊講邊打', 'Typing as you talk', '話しながら入力中'],
   heard: ['聽到', 'Hearing', '聞き取り'],
   mine: ['你說的', 'You said', 'あなたの声'],
   short: ['你說的（短句）', 'You said (short)', 'あなたの声（短い文）'],
@@ -78,7 +77,7 @@ export function bubbleContent(e, lang = 'zh') {
   switch (e.state) {
     case 'hearing': {
       // 小標籤寫是誰講的（開了「只聽我的聲音」、聲紋學好了、這句比過才有）
-      if (!e.text) return out(t('listening'), '', 'blue');
+      if (!e.text) return out(t(e.typing ? 'typing' : 'listening'), '', 'blue');
       const who = { mine: 'mine', short: 'short' }[e.speaker];
       return out(t(who ?? 'heard'), e.text, 'blue');
     }

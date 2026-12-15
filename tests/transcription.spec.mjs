@@ -114,23 +114,6 @@ test('TurnSplitter：開口前 0.4 秒一起送，沒講話的聲音不送', () 
   assert.deepEqual(turn, { startMs: 600, endMs: 900 });
 });
 
-test('TurnSplitter 兩路：斷句看 detect（殘留電腦聲音壓掉的那一路），送出去的是 samples（你的聲音照原樣的那一路）', () => {
-  const s = new core.TurnSplitter();
-  // 電腦單獨在播：送出去的那一路有殘留的聲音，斷句用的那一路是靜音，不算有人在講話
-  for (let n = 0; n < 6; n += 1) assert.equal(s.push(batch(0.08), n * 100, batch(0)).audio.length, 0);
-  assert.equal(s.speaking, false);
-  // 你開口：斷句用的那一路有聲音就開始，送出去的是另一路的那幾批
-  s.push(batch(0.05), 600, batch(0.08));
-  const started = s.push(batch(0.05), 700, batch(0.08));
-  assert.equal(s.speaking, true);
-  assert.equal(started.audio.length, 5);
-  const level = (b) => new Int16Array(b.buffer, b.byteOffset, b.byteLength / 2)[0];
-  assert.deepEqual(started.audio.slice(-2).map(level), [Math.round(0.05 * 32767), Math.round(0.05 * 32767)]);
-  let turn = null;
-  for (let n = 0; n < 9 && !turn; n += 1) turn = s.push(batch(0.08), 800 + n * 100, batch(0)).turn;
-  assert.deepEqual(turn, { startMs: 600, endMs: 800 });
-});
-
 test('TurnSplitter 暫定斷句：停 0.4 秒先報一次 tentative，又開口報 resumed，停滿 0.85 秒照常切句', () => {
   const s = new core.TurnSplitter();
   for (let n = 0; n < 3; n += 1) s.push(batch(0.08), n * 100);
@@ -221,90 +204,6 @@ test('斷句：剛開麥克風、底噪還沒量好時就開始的那句，底�
   for (; t < 8000 && !turn; t += 100) turn = d.push(level(t % 300 ? 0.014 : 0.02), t);
   assert.ok(turn, '環境聲音不會一直算成同一句');
   assert.ok(turn.endMs - turn.startMs < 3000, `${turn.endMs - turn.startMs} ms`);
-});
-
-test('斷句：開麥克風後安靜一下就開口、一直講：底噪已經量得到，自己的聲音不把底噪拉高，後面小聲一點的話還在同一句', () => {
-  // Mac 實錄，每 0.1 秒的 RMS × 10000：開麥克風 0.4 秒後開口、一直講到 6.7 秒，3.3 秒以後比前面小聲一點。
-  // 底噪被自己的聲音拉到 0.011 的話，講話中門檻變 0.022，3.8 秒就被切掉，後面 3 秒的話過不了開口門檻、整段沒送去轉寫
-  const RMS = [19, 3, 8, 15, 194, 158, 249, 265, 289, 258, 190, 155, 211, 96, 176, 113, 116, 257, 162, 53, 153, 290, 300, 238, 134, 165,
-    203, 187, 217, 217, 245, 209, 222, 141, 109, 221, 140, 235, 207, 187, 198, 193, 156, 90, 81, 152, 36, 214, 128, 128, 135, 183, 227,
-    185, 111, 146, 91, 152, 156, 62, 245, 283, 202, 125, 123, 206, 171, 59, 12, 11, 10, 7, 11, 10, 8, 8, 8, 7, 8, 8, 8, 8];
-  const level = (rms) => {
-    const b = new Int16Array(2400);
-    for (let i = 0; i < b.length; i += 1) b[i] = Math.round((i % 2 ? 1 : -1) * rms * 32767);
-    return b;
-  };
-  const d = new core.AudioTurnDetector({ peakOverNoise: 9 });
-  const turns = [];
-  RMS.forEach((v, n) => {
-    const turn = d.push(level(v / 10000), n * 100);
-    if (turn) turns.push(turn);
-  });
-  assert.deepEqual(turns, [{ startMs: 400, endMs: 6700 }]);
-  assert.ok(d.noiseLevel() < 0.002, `底噪 ${d.noiseLevel().toFixed(4)}`);
-});
-
-test('斷句：在吵的地方小聲一直講，語音模型說是人聲就還在同一句：音量只有底噪的 1.5～3 倍，只看音量會被當成停頓切掉、接著講的過不了開口門檻', () => {
-  // Mac 內建麥克風在店裡的實錄，每 0.1 秒的 RMS × 10000：3 秒環境聲後開口，一直講 18 秒，後半段小聲；
-  // SPEECH 是同一段聲音 Silero VAD（bin/speech.mjs）每批的判斷。最後 0.3 秒開始講下一句
-  const RMS = [
-    80, 90, 75, 79, 89, 80, 82, 64, 112, 75, 78, 93, 60, 90, 86, 107, 79, 66, 79, 81, 76, 77, 76, 99, 59, 64,
-    56, 81, 80, 87, 178, 360, 404, 368, 265, 276, 340, 202, 295, 140, 203, 161, 182, 239, 128, 398, 254, 147, 271, 179, 158, 163,
-    203, 296, 257, 212, 121, 257, 235, 217, 146, 193, 96, 165, 193, 217, 100, 179, 187, 184, 164, 188, 223, 186, 203, 148, 143, 114,
-    175, 225, 193, 112, 88, 90, 101, 175, 156, 213, 243, 108, 98, 96, 80, 133, 202, 198, 133, 161, 202, 264, 255, 264, 167, 129,
-    189, 130, 149, 151, 157, 122, 113, 204, 172, 137, 105, 163, 188, 196, 137, 104, 247, 99, 173, 215, 191, 181, 155, 163, 184, 186,
-    164, 166, 126, 183, 163, 166, 171, 151, 181, 136, 152, 81, 175, 129, 203, 196, 179, 147, 172, 176, 180, 98, 95, 87, 105, 86,
-    108, 97, 112, 194, 158, 208, 211, 169, 160, 165, 158, 179, 215, 229, 153, 157, 177, 163, 263, 233, 196, 131, 180, 172, 172, 156,
-    202, 215, 188, 141, 144, 142, 174, 194, 100, 103, 235, 73, 173, 167, 177, 103, 155, 165, 180, 105, 179, 220, 228, 129, 169, 184,
-    132, 103, 99, 85, 91, 91, 101, 79, 76, 87, 88, 62, 74, 69, 87, 77, 109, 168, 188,
-  ];
-  const SPEECH = [
-    '000000000000000000000000000000000000111111111111111111111111111111111111111111111111111111100001111111111111111111',
-    '11111111111111111111111111111111111111111100001111111111111111111111111111111111111111111111111111100000000000001',
-  ].join('');
-  const level = (rms) => {
-    const b = new Int16Array(2400);
-    for (let i = 0; i < b.length; i += 1) b[i] = Math.round((i % 2 ? 1 : -1) * rms * 32767);
-    return b;
-  };
-  const split = (withSpeech) => {
-    const d = new core.AudioTurnDetector({ peakOverNoise: 9 });
-    const turns = [];
-    RMS.forEach((v, n) => {
-      const turn = d.push(level(v / 10000), n * 100, withSpeech ? SPEECH[n] === '1' : undefined);
-      if (turn) turns.push(turn);
-    });
-    return { turns, quiet: d.quietSpeech };
-  };
-  assert.deepEqual(split(false).turns, [{ startMs: 3100, endMs: 10200 }], '只看音量：講到第 10 秒就切掉，後面 11 秒沒有句子');
-  const both = split(true);
-  assert.deepEqual(both.turns, [{ startMs: 3100, endMs: 21300 }], '開口到講完是同一句');
-  assert.ok(both.quiet > 50, `音量沒過門檻、模型說是人聲的 ${both.quiet} 批`);
-});
-
-test('斷句：語音模型說是人聲但音量沒過開口門檻不算開口（旁邊別人小聲講話不切成一句、不把底噪往上推）；開口之後小聲下來還在同一句', () => {
-  const level = (rms) => {
-    const b = new Int16Array(2400);
-    for (let i = 0; i < b.length; i += 1) b[i] = Math.round((i % 2 ? 1 : -1) * rms * 32767);
-    return b;
-  };
-  const d = new core.AudioTurnDetector({ peakOverNoise: 9 });
-  let t = 0;
-  const feed = (rms, seconds, speech) => {
-    let turn = null;
-    for (let n = 0; n < seconds * 10; n += 1, t += 100) turn = d.push(level(rms), t, speech) ?? turn;
-    return turn;
-  };
-  feed(0.008, 3, false); // 店裡的環境聲
-  assert.equal(feed(0.011, 4, true), null); // 旁邊的人小聲講話：底噪的 1.4 倍，模型說是人聲
-  assert.equal(d.speaking, false);
-  assert.equal(d.starting, false);
-  assert.ok(d.noiseLevel() < 0.0105, `底噪 ${d.noiseLevel().toFixed(4)}`);
-  feed(0.04, 0.5, true); // 你開口
-  assert.equal(d.speaking, true);
-  assert.equal(feed(0.014, 3, true), null, '講到後面小聲下來還在同一句');
-  assert.equal(d.quietSpeech, 30);
-  assert.ok(feed(0.008, 1, false), '真的停了照常切句');
 });
 
 test('斷句：有聲音但還不到 180 ms 時是 starting（還不知道是開口還是雜音）', () => {

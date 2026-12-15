@@ -3,7 +3,7 @@
 // 帶起常駐程式 bin/listen.mjs（它掛了 3 秒後自己重開），狀態全顯示在選單列的圖示上。
 // 圖示平常是「JarvisVoice」標誌：單循環箭頭包住三條聲波（自動＋聲音）；有事時整個換成大圖（看「選單列圖示」那段）。
 // 固定寬度、不加字（加字會讓旁邊的圖示跳來跳去），顏色交給系統（範本圖，跟其他選單列圖示同色）。
-// 選單可以切轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令、濾掉電腦播的聲音，
+// 選單可以切轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令，
 // 改的是設定檔，常駐程式會自己換；「設定自己的 key…」選一家、在對話框貼 key，帶起 bin/set-key.mjs 先測一次、通了才存進鑰匙圈；
 // 「登入 JarvisVoice…」帶起 bin/login.mjs（瀏覽器登入，不用 key、用帳號點數），跟自己的 key、本機辨識並列，不是預設；
 // 「換回原文」把上一段 AI 整理過的字換回轉寫原稿。
@@ -72,7 +72,7 @@ let animTimer = null; // 說話中、辨識中時每 0.1 秒換一張圖
 let flash = null; // { kind: 'pasted' | 'nofield', until }：短暫顯示的結果
 // 常駐程式報上來的設定（settings 事件）
 let settings = {
-  engine: '', ai: { enabled: false, provider: 'deepseek', ready: false }, autoFocus: false, commands: false, echoCancel: false, decider: '',
+  engine: '', ai: { enabled: false, provider: 'deepseek', ready: false }, autoFocus: false, commands: false, decider: '',
   account: { loggedIn: false, email: '' },
   voiceprint: { enabled: false, ready: false, enrolled: false },
 };
@@ -96,7 +96,6 @@ let aiOffItem = null;
 const aiItems = {};
 let autoFocusItem = null;
 let commandsItem = null;
-let echoCancelItem = null;
 
 function statePath(name) { return `${BUILD.state}/${name}`; }
 function fm() { return $.NSFileManager.defaultManager; }
@@ -309,7 +308,7 @@ function uiSnapshot() {
     title: ObjC.unwrap(statusItem.button.title),
     line: ObjC.unwrap(statusLine.title),
     ai: ObjC.unwrap(aiMenuItem.title),
-    checked: [aiOffItem, ...Object.values(aiItems), autoFocusItem, commandsItem, echoCancelItem].map((item) => item.state).join(''),
+    checked: [aiOffItem, ...Object.values(aiItems), autoFocusItem, commandsItem].map((item) => item.state).join(''),
     commands: ObjC.unwrap(commandsItem.title),
     engine: ObjC.unwrap(engineMenuItem.title),
     account: ObjC.unwrap(accountItem.title),
@@ -378,7 +377,6 @@ function refreshSettings() {
   for (const [provider, item] of Object.entries(aiItems)) item.setState(ai.enabled && ai.provider === provider ? 1 : 0);
   autoFocusItem.setState(settings.autoFocus ? 1 : 0);
   commandsItem.setState(settings.commands ? 1 : 0);
-  echoCancelItem.setState(settings.echoCancel ? 1 : 0);
   const vp = settings.voiceprint ?? {};
   voiceprintItem.setState(vp.enabled ? 1 : 0);
   // 聲紋在背景學（core/voiceprint.mjs）：選單不分「學好了／還在學」，只有模型沒裝要說
@@ -829,7 +827,7 @@ function keyDone(part) {
   else showAlert(t('key 沒有存', 'Key not saved'), result?.message || t('設定 key 的程式沒有回報就結束了，再試一次。', 'Key setup ended without a result; try again.'));
 }
 
-// 開關型的設定（autoFocus、commands、echoCancel）：照常駐程式目前報的狀態反過來
+// 開關型的設定（autoFocus、commands）：照常駐程式目前報的狀態反過來
 function toggleSetting(key) {
   updateConfig((config) => { config[key] = !settings[key]; });
 }
@@ -901,17 +899,6 @@ let bubbleTimer = null;
 let bubbleVisible = false;
 let bubbleWidth = 0; // 同一次顯示中寬度只變寬不變窄，字一直變時小框才不會左右跳
 
-// 一塊填色的圓角方塊（沒有框線、沒有標題）
-function filledBox(frame, radius) {
-  const box = $.NSBox.alloc.initWithFrame(frame);
-  box.setBoxType(4); // NSBoxCustom
-  box.setTitlePosition(0); // NSNoTitle
-  box.setBorderWidth(0);
-  box.setCornerRadius(radius);
-  box.setContentViewMargins($.NSMakeSize(0, 0));
-  return box;
-}
-
 function makeBubble() {
   // 無邊框、不會變成作用中的視窗（不搶游標）、滑鼠點穿過去、每個桌面和全螢幕 app 上都看得到
   const panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, 200, 40), 1 << 7, 2, false);
@@ -924,13 +911,16 @@ function makeBubble() {
   panel.setHidesOnDeactivate(false);
   panel.setCollectionBehavior((1 << 0) | (1 << 4) | (1 << 6) | (1 << 8)); // 所有桌面、不跟著切桌面動、不進 Cmd+`、全螢幕 app 旁邊
   panel.setAppearance($.NSAppearance.appearanceNamed('NSAppearanceNameDarkAqua'));
-  // 實心深色底（92% 不透明）：半透明的毛玻璃在白色背景上會變灰，白字看不清楚。
-  // 底和色條都用 NSBox 的填色，直接給 NSColor：layer 的 backgroundColor 要的 CGColor 在 JXA 裡沒人留著，
-  // 交給 CALayer 時可能已經被收掉（applet 會當在 CALayer setBackgroundColor）
-  const fx = filledBox($.NSMakeRect(0, 0, 200, 40), 10);
-  fx.setFillColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.12, 0.92));
+  // 實心深色底（92% 不透明）：半透明的毛玻璃在白色背景上會變灰，白字看不清楚
+  const fx = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 200, 40));
+  fx.setWantsLayer(true);
+  fx.layer.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(0.11, 0.11, 0.12, 0.92).CGColor);
+  fx.layer.setCornerRadius(10);
+  fx.layer.setMasksToBounds(true);
   panel.setContentView(fx);
-  bubbleBar = filledBox($.NSMakeRect(0, 0, BUBBLE_BAR_W, 40), 1.5);
+  bubbleBar = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, BUBBLE_BAR_W, 40));
+  bubbleBar.setWantsLayer(true);
+  bubbleBar.layer.setCornerRadius(1.5);
   fx.addSubview(bubbleBar);
   bubbleTitle = $.NSTextField.labelWithString('');
   bubbleTitle.setLineBreakMode(4); // 太長截尾巴
@@ -994,6 +984,7 @@ function showBubble(e) {
   if (typeof e.title !== 'string') return;
   if (!bubblePanel) makeBubble();
   const { title, body = '', loud = false, busy = false, result = false } = e;
+  const color = $.NSColor[BUBBLE_TONES[e.tone] ?? 'systemBlueColor'];
   const titleOnly = !body;
   if (result || !bubbleVisible) bubbleWidth = 0;
   // 只有一行標題（已貼上、聽著）或沒貼上、出錯時標題亮、粗；有內文時標題是小的灰字
@@ -1002,7 +993,7 @@ function showBubble(e) {
   bubbleTitle.setStringValue(title);
   bubbleBody.setStringValue(body);
   bubbleBody.setHidden(titleOnly);
-  bubbleBar.setFillColor($.NSColor[BUBBLE_TONES[e.tone] ?? 'systemBlueColor']);
+  bubbleBar.layer.setBackgroundColor(color.CGColor);
   const titleSize = bubbleTitle.fittingSize;
   const bodySize = titleOnly ? { width: 0, height: 0 } : bubbleBody.fittingSize;
   const spin = busy ? 16 : 0;
@@ -1133,7 +1124,7 @@ function startListener() {
   }
 }
 
-// ── 本機模型：帶起 bin/models.mjs 補下載缺的（SenseVoice、聲紋、語音偵測），下載完再做 then（啟動常駐程式）。
+// ── 本機模型：帶起 bin/models.mjs 補下載缺的（SenseVoice、聲紋），下載完再做 then（啟動常駐程式）。
 // 下載中選單第一行寫進度；失敗 60 秒後再試。第一次設定畫面也看 models 畫進度（onboardingModels）
 let modelTask = null;
 let modelBuffer = '';
@@ -1450,7 +1441,6 @@ ObjC.registerSubclass({
     'keyLate:': { types: ['void', ['id']], implementation() { if (keyParts.task) keyDone('out'); } },
     'toggleAutoFocus:': { types: ['void', ['id']], implementation() { toggleSetting('autoFocus'); } },
     'toggleCommands:': { types: ['void', ['id']], implementation() { toggleSetting('commands'); } },
-    'toggleEchoCancel:': { types: ['void', ['id']], implementation() { toggleSetting('echoCancel'); } },
     'toggleVoiceprint:': { types: ['void', ['id']], implementation() { toggleVoiceprint(); } },
     'resetVoiceprint:': { types: ['void', ['id']], implementation() { requestVoiceprintReset(); } },
     'revert:': { types: ['void', ['id']], implementation() { requestRevert(); } },
@@ -1534,8 +1524,6 @@ function startUI() {
   menu.addItem(voiceprintItem);
   voiceprintResetItem = menuItem(t('重錄我的聲紋', 'Re-learn my voice'), 'resetVoiceprint:');
   menu.addItem(voiceprintResetItem);
-  echoCancelItem = menuItem(t('濾掉電腦播的聲音（影片、音樂）', 'Filter out your Mac\'s audio (videos, music)'), 'toggleEchoCancel:');
-  menu.addItem(echoCancelItem);
   menu.addItem($.NSMenuItem.separatorItem);
   menu.addItem(menuItem(t('編輯專有名詞…', 'Edit vocabulary…'), 'openVocabulary:'));
   menu.addItem(menuItem(t('編輯設定檔…', 'Edit config…'), 'openConfig:'));

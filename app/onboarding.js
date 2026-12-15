@@ -128,8 +128,9 @@ function obModelText() {
   if (!models.total) return t('準備下載…', 'Starting the download…');
   const pct = Math.floor((models.done / models.total) * 100);
   const mb = (n) => (n / 1e6).toFixed(0);
-  const name = { speaker: t('聲紋模型', 'the voice model'), vad: t('語音偵測模型', 'the speech detection model') }[models.model] ?? t('辨識模型', 'the speech model');
-  return t(`下載${name}：${pct}%（${mb(models.done)} / ${mb(models.total)} MB）`, `Downloading ${name}: ${pct}% (${mb(models.done)} / ${mb(models.total)} MB)`);
+  return models.model === 'speaker'
+    ? t(`下載聲紋模型：${pct}%（${mb(models.done)} / ${mb(models.total)} MB）`, `Downloading the voice model: ${pct}% (${mb(models.done)} / ${mb(models.total)} MB)`)
+    : t(`下載辨識模型：${pct}%（${mb(models.done)} / ${mb(models.total)} MB）`, `Downloading the speech model: ${pct}% (${mb(models.done)} / ${mb(models.total)} MB)`);
 }
 
 const obTried = () => !!ob.practice && ObjC.unwrap(ob.practice.string).trim().length > 0;
