@@ -1,4 +1,4 @@
-// 核心（core/）的測試：不能用 Node 專用的東西（要在 CubeLV、平行沙盒的瀏覽器裡跑）；接頭傳假的進去也要能動。
+// 核心（core/）的測試：不能用 Node 專用的東西（要在 CubeLV、平行驗收的瀏覽器裡跑）；接頭傳假的進去也要能動。
 
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';

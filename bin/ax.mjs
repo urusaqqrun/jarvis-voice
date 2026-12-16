@@ -83,7 +83,7 @@ export function createAx({ log = () => {}, script = join(HERE, 'ax-agent.js') } 
     });
   }
 
-  // 截圖認字的結果照核心的規則排順序、接成文字（跟平行沙盒同一套）
+  // 截圖認字的結果照核心的規則排順序、接成文字（跟平行驗收同一套）
   function finish(op, args, res) {
     if (op === 'ocr') return { ...res, items: readingOrder(res.items) };
     if (op === 'context' && res.screenOcr) {

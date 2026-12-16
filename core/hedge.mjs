@@ -16,7 +16,7 @@ export function hedge(call, copies = 2) {
   };
 }
 
-// 兩個 signal 任一個取消就取消。AbortSignal.any 在 iOS 17.4 以前的 WebView 沒有（CubeLV、平行沙盒的手機殼支援到 iOS 15），沒有就自己接
+// 兩個 signal 任一個取消就取消。AbortSignal.any 在 iOS 17.4 以前的 WebView 沒有（CubeLV、平行驗收的手機殼支援到 iOS 15），沒有就自己接
 function eitherSignal(a, b) {
   if (typeof AbortSignal.any === 'function') return AbortSignal.any([a, b]);
   const controller = new AbortController();

@@ -1,4 +1,4 @@
-// 手機不裝模型的聲紋過濾（CubeLV、平行沙盒）：後端算聲紋、照前端給的擋法擋；前端核心記樣本、越用越準。
+// 手機不裝模型的聲紋過濾（CubeLV、平行驗收）：後端算聲紋、照前端給的擋法擋；前端核心記樣本、越用越準。
 // 協定在 core/transcription.mjs（voiceprint 選項），規則在 core/voiceprint.mjs（gate、passesGate、createRemoteVoiceprint）。
 // 用假的 WebSocket，不連網路。
 

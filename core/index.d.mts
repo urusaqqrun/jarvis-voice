@@ -1,4 +1,4 @@
-// JarvisVoice 核心的型別（給 TypeScript 專案用：CubeLV、平行沙盒）。
+// JarvisVoice 核心的型別（給 TypeScript 專案用：CubeLV、平行驗收）。
 
 export type Complete = (req: { system: string; user: string; schema?: object | null; timeoutMs?: number; signal?: AbortSignal }) => Promise<string>;
 export type Jev = (req: { state: unknown; questions: Record<string, Question> }) => Promise<Record<string, Answer>>;

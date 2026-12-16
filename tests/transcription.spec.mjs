@@ -1,4 +1,4 @@
-// 核心的即時轉寫（core/transcription.mjs）與斷句（core/turns.mjs）：Mac 小程式、CubeLV、平行沙盒共用的那一份。
+// 核心的即時轉寫（core/transcription.mjs）與斷句（core/turns.mjs）：Mac 小程式、CubeLV、平行驗收共用的那一份。
 // 用假的 WebSocket，不連網路。
 
 import assert from 'node:assert/strict';

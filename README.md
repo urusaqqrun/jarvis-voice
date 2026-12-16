@@ -80,7 +80,7 @@ The AI will:
 - **Bubble next to the cursor**: while you talk it shows what it heard that isn't in the field yet (a sentence under 1 s, one whose voiceprint check isn't done, or one the preview hasn't typed yet); once everything is in the field it only shows status (typing as you talk, cleaning up, cleaned up). When the cursor isn't in a field it shows everything it hears, then "Cleaning up" and "Pasted". Voice commands show each step; if nothing was pasted or something failed, it says why. The bubble never takes focus, and clicks go straight through it.
 - **When the cursor isn't in a text field** (you're reading a web page, selecting files in Finder): with auto-focus off, nothing is written, the icon briefly shows a cross, and "Copy last sentence" in the menu gets the text back; with auto-focus on, it picks the right field in the window and writes there.
 - **Meetings**: it doesn't listen while Zoom, Teams, FaceTime or Webex is frontmost. If people are talking nearby or a video is playing, choose "Pause listening" in the menu.
-- **Menu**: pause/resume, copy last sentence, revert to the raw transcript, transcription (on-device / OpenAI / JarvisVoice account / ParallelSandbox), AI cleanup (off / OpenAI / DeepSeek / Claude / JarvisVoice account), auto-focus, voice commands, edit vocabulary, edit config, set up your own key, sign in to / out of JarvisVoice, buy credits, help, quit.
+- **Menu**: pause/resume, copy last sentence, revert to the raw transcript, transcription (on-device / OpenAI / JarvisVoice account / ParallelPreview), AI cleanup (off / OpenAI / DeepSeek / Claude / JarvisVoice account), auto-focus, voice commands, edit vocabulary, edit config, set up your own key, sign in to / out of JarvisVoice, buy credits, help, quit.
 
 ## AI cleanup (layer 2)
 
@@ -133,7 +133,7 @@ Dictating an hour a day, AI cleanup costs less than US$1 a month.
 | `openai` (`gpt-live-transcribe`) | Slightly worse | US$0.017 a minute | OpenAI |
 | `local` (SenseVoice-Small) | Good Chinese, weaker English, ignores vocabulary | Free | Never leaves your Mac |
 | `account` (JarvisVoice account) | Same as `gpt-transcribe` | Uses your account's credits, bought in the app | JarvisVoice's server, then OpenAI |
-| `parallelsandbox` | Same as `gpt-live-transcribe` | Depends on your ParallelSandbox plan | ParallelSandbox, then OpenAI |
+| `parallelsandbox` | Same as `gpt-live-transcribe` | Depends on your ParallelPreview plan | ParallelPreview, then OpenAI |
 
 Only segments recognized as speech are sent; nothing is sent while it's quiet. Costs include the ~1.25 s of padding around each sentence. To switch engines pick one under "Transcription" in the menu, run `./install.sh <engine>`, or edit the config file; changes apply within a few seconds of saving.
 
@@ -223,7 +223,7 @@ If you'd rather not get and look after your own keys, you can use a JarvisVoice 
 - `app/main.js`: the menu bar app shell, packaged into `JarvisVoice.app` with macOS's built-in `osacompile` (no Xcode). Microphone and Accessibility permissions belong to it.
 - `app/ui.js`: the menu bar UI and the code that starts the background process. The shell loads it at launch, so changing it doesn't require rebuilding the app or re-granting permissions; quit from the menu and reopen to apply.
 - `bin/listen.mjs`: the background process. It watches which app is frontmost, records with ffmpeg, splits sentences locally and hands them to the transcription engine; with AI cleanup on, it groups them into passages for the AI, then writes into the text field or runs the command.
-- `bin/engines/`: `batch.mjs` (OpenAI transcription), `realtime.mjs` (real-time transcription via OpenAI, a JarvisVoice account or ParallelSandbox), `local.mjs` (SenseVoice via sherpa-onnx).
+- `bin/engines/`: `batch.mjs` (OpenAI transcription), `realtime.mjs` (real-time transcription via OpenAI, a JarvisVoice account or ParallelPreview), `local.mjs` (SenseVoice via sherpa-onnx).
 - `bin/own-keys.mjs`, `bin/set-key.mjs`: "Set up your own key…" in the menu (test before saving, keys kept in the Keychain, switching transcription and AI cleanup).
 - `bin/account.mjs`, `bin/login.mjs`, `bin/credits.mjs`: JarvisVoice account (browser authorization, tokens kept in the Keychain and refreshed automatically, transcription and AI cleanup on credits, buying credits).
 - `bin/ax-agent.js`: the long-running Accessibility helper (JXA). Reads context and on-screen text, finds and focuses text fields, pastes (save clipboard → Cmd+V → restore, only to the frontmost app), selects what it just pasted to replace it, and lists and operates on-screen controls.

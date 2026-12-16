@@ -1,10 +1,11 @@
-// 雲端即時轉寫：OpenAI Realtime 的 transcription 連線（openai 直連，或經 JarvisVoice 伺服器、平行沙盒 control 轉送）。
-// 連線、送音、重連補送都在核心（core/transcription.mjs，跟 網頁版、平行沙盒同一份）；這裡只接 Mac 小程式的介面：
+// 雲端即時轉寫：OpenAI Realtime 的 transcription 連線（openai 直連，或經 JarvisVoice 伺服器、平行驗收 control 轉送）。
+// 連線、送音、重連補送都在核心（core/transcription.mjs，跟 網頁版、平行驗收同一份）；這裡只接 Mac 小程式的介面：
 // listen.mjs 本機斷句，講話中 append、講完一句 commit，拿到一句的字就 onFinal。
 // 整天開著：有聲音才連，安靜夠久、連線快到 10 分鐘上限時先關（housekeeping）。
 
 import { createTranscriber, permanentError } from '../../core/transcription.mjs';
 import { AccountError, accountSession } from '../account.mjs';
+import { parallelPreviewSignInToken } from '../config.mjs';
 
 // 放棄之後（連線一直被拒、key 錯）隔這麼久才再試
 const RETRY_AFTER_FAIL_MS = 5000;
@@ -51,7 +52,7 @@ export function createRealtimeEngine({ connector, onFinal, onError, log }) {
   };
 }
 
-// OpenAI 直連：跟平行沙盒 control 送給 OpenAI 的設定一樣（internal/boxes/transcription.go 的 sessionUpdate）。
+// OpenAI 直連：跟平行驗收 control 送給 OpenAI 的設定一樣（internal/boxes/transcription.go 的 sessionUpdate）。
 export function openaiConnector({ apiKey, model = 'gpt-live-transcribe', languages = [] }) {
   return async () => {
     if (!apiKey) throw permanentError('沒有 OpenAI API key：從選單「設定自己的 key…」貼上（或設定檔 openai.apiKey、環境變數 OPENAI_API_KEY）');
@@ -84,12 +85,14 @@ export function accountConnector({ apiUrl, language = '' }) {
   };
 }
 
-// 平行沙盒：先用 API key 換一分鐘的語音 token，再連 control 的 /v1/transcription（session 設定由 control 送）。
-export function parallelSandboxConnector({ apiKey, apiUrl }) {
+// 平行驗收：先用 API key（沒有就用平行驗收 MCP 在這台電腦登入的 token）換一分鐘的語音 token，
+// 再連 control 的 /v1/transcription（session 設定由 control 送）。
+export function parallelSandboxConnector({ apiKey, apiUrl, signInToken = parallelPreviewSignInToken }) {
   return async () => {
-    if (!apiKey) throw permanentError('沒有平行沙盒 API key（設定檔 parallelsandbox.apiKey 或 ~/.claude.json 的 parallelsandbox MCP）');
-    const res = await fetch(`${apiUrl}/v1/transcription/token`, { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` } });
-    if (res.status === 401 || res.status === 403) throw permanentError(`平行沙盒 API key 不對（HTTP ${res.status}）`);
+    const bearer = apiKey || signInToken();
+    if (!bearer) throw permanentError('沒有平行驗收的登入：在 AI 工具裡用一次平行驗收（ParallelPreview）登入，或在設定檔 parallelsandbox.apiKey 填 API key');
+    const res = await fetch(`${apiUrl}/v1/transcription/token`, { method: 'POST', headers: { Authorization: `Bearer ${bearer}` } });
+    if (res.status === 401 || res.status === 403) throw permanentError(apiKey ? `平行驗收 API key 不對（HTTP ${res.status}）` : `平行驗收的登入過期了，在 AI 工具裡用一次平行驗收再試（HTTP ${res.status}）`);
     if (!res.ok) throw new Error(`換語音 token 失敗（HTTP ${res.status}）`);
     const { token } = await res.json();
     return { url: `${apiUrl.replace(/^http/, 'ws')}/v1/transcription?t=${encodeURIComponent(token)}` };

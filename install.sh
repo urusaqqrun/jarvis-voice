@@ -3,7 +3,7 @@
 #   ./install.sh                 用設定檔現在的引擎（第一次裝是 local）
 #   ./install.sh local           本機辨識（免費，聲音不離開這台電腦）
 #   ./install.sh openai          自己的 OpenAI key，預設一般轉寫 gpt-transcribe（OPENAI_API_KEY 有設就順手寫進設定檔）
-#   ./install.sh parallelsandbox 平行沙盒帳號
+#   ./install.sh parallelsandbox 平行驗收帳號
 # 會做：裝套件、補模型、寫設定、包出「JarvisVoice.app」放進 ~/Applications、設成開機自動啟動、打開它。
 set -euo pipefail
 

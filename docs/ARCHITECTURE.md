@@ -159,7 +159,7 @@ LINE 這類 app 輔助使用只讀得到搜尋框和訊息框（實測 3 個元�
 
 在使用者的 LINE 實測：從別的群組出發，填「BU」→ 點「bubu」→ 確認 0.90 → 寫「你好」，5.3 秒；沒有送出。
 
-## 共用核心（`core/`）：Mac 小程式、CubeLV、平行沙盒共用一份
+## 共用核心（`core/`）：Mac 小程式、CubeLV、平行驗收共用一份
 
 上面這些規則（AI 整理的提示、Jev 的題目和門檻、指令的步驟、找輸入框、詞彙自動學），加上語音那一層（本機斷句、雲端即時轉寫的連線與重連補送、輸入框聽寫停下後怎麼寫回去），都放在 `core/`，只放和平台無關的邏輯：不用 `node:` 模組、不碰檔案（`tests/core.spec.mjs` 會檢查）。要看畫面、打模型、連轉寫、存東西，由呼叫端傳接頭進來；收音本身（Mac 的 ffmpeg、瀏覽器的 AudioWorklet）在各 app，每 100 ms 把一批樣本交給核心：
 
@@ -168,7 +168,7 @@ LINE 這類 app 輔助使用只讀得到搜尋框和訊息框（實測 3 個元�
 | 服務 | `complete({ system, user, schema })`、`jev({ state, questions })` | `core/providers.mjs` 的 `ownKeyService`：自己的 key 直接打 OpenAI／DeepSeek／Claude、TypeSafe | 接自己的後端（扣點數、平台吸收） |
 | 畫面 | `elements({ limit, ocr })`、`act({ handle, action, text, x, y })` | AX 小幫手（`bin/ax-agent.js`）：輔助使用＋截圖認字 | 讀自己的頁面 |
 | 存放 | `loadState`、`saveState`、`readVocab`、`writeVocab` | 檔案（`~/.voice-dictation`） | 瀏覽器的儲存或自己的後端 |
-| 轉寫 | `connect()` → WebSocket 網址，或 `{ url, headers, sessionUpdate }` | `bin/engines/realtime.mjs`：OpenAI 直連（自己的 key）或平行沙盒 control（API key 換語音 token） | CubeLV 後端的 `/ws/transcription`、平行沙盒 control 的 `/v1/transcription` |
+| 轉寫 | `connect()` → WebSocket 網址，或 `{ url, headers, sessionUpdate }` | `bin/engines/realtime.mjs`：OpenAI 直連（自己的 key）或平行驗收 control（API key 換語音 token） | CubeLV 後端的 `/ws/transcription`、平行驗收 control 的 `/v1/transcription` |
 
 語音那一層的分工：
 
@@ -201,7 +201,7 @@ CubeLV（`renderer/src/lib/voice/domAgent.ts`）與 Mac 小程式（`bin/agent-s
 
 Mac 的按鍵、點滑鼠、滾輪只在那個 app 在最前面時送（不然會落到別的 app）；不在最前面時 Enter 改用元件自己的「確認」。捲動先用捲動區自己的「捲一頁」（原生的有），沒有（網頁）就把滑鼠移過去送滾輪、再移回原位。
 
-核心只有這一份：其他專案用 git submodule 直接掛這個 repo，從 `core/index.mjs` 引用（CubeLV 掛在 `cubelv_electron/jarvis-voice`，平行沙盒插件透過 CubeLV 的 `@cubelv/sdk` 用同一份），不准複製過去。要改核心就在這裡改、push，再到那個專案把 submodule 更新到新的 commit。TypeScript 用 `core/index.d.mts` 的型別。
+核心只有這一份：其他專案用 git submodule 直接掛這個 repo，從 `core/index.mjs` 引用（CubeLV 掛在 `cubelv_electron/jarvis-voice`，平行驗收插件透過 CubeLV 的 `@cubelv/sdk` 用同一份），不准複製過去。要改核心就在這裡改、push，再到那個專案把 submodule 更新到新的 commit。TypeScript 用 `core/index.d.mts` 的型別。
 
 ## 程式
 

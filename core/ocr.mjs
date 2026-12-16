@@ -1,4 +1,4 @@
-// JarvisVoice 核心：截圖認字的結果怎麼變成給 AI 整理的「畫面上的字」。Mac 小程式（Vision）、平行沙盒（iPhone Vision、
+// JarvisVoice 核心：截圖認字的結果怎麼變成給 AI 整理的「畫面上的字」。Mac 小程式（Vision）、平行驗收（iPhone Vision、
 // Android ML Kit、Electron）都用這一份：各平台只負責把圖認成一段段字和位置，排順序、接成文字、跟其他上下文合在字數內都在這裡。
 // 位置用什麼單位都可以（螢幕點、像素、0–1），只要同一次辨識裡一致；原點在左上角。
 

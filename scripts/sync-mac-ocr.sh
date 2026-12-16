@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把 Mac 的「傳一張圖認字」（bin/vision.js＋bin/vision-ocr.js）併成一個檔案同步到別的專案（平行沙盒桌面版）：
+# 把 Mac 的「傳一張圖認字」（bin/vision.js＋bin/vision-ocr.js）併成一個檔案同步到別的專案（平行驗收桌面版）：
 #   ./scripts/sync-mac-ocr.sh <目標檔案>
 # 檔頭寫來源 commit。要改認字設定一律回 jarvis-voice 改（AX 小幫手截視窗認字也用同一份 vision.js），再跑一次這個。
 set -euo pipefail

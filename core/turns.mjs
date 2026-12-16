@@ -1,4 +1,4 @@
-// JarvisVoice 核心：本機斷句。Mac 小程式、CubeLV、平行沙盒都用這一份。
+// JarvisVoice 核心：本機斷句。Mac 小程式、CubeLV、平行驗收都用這一份。
 // 每批 24 kHz PCM16 樣本（100 ms）送進來，判斷有沒有人聲，停頓 850 ms 就切一句。
 // 轉寫伺服器不斷句（gpt-live-transcribe 不支援 server VAD，gpt-transcribe 的關掉）：本機切好一句 commit 一次，每句才有自己的起訖時間。
 //

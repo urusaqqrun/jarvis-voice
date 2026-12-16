@@ -25,5 +25,5 @@ export function createOutputWatch({ stuckMs = 30_000 } = {}) {
   };
 }
 
-// 本機斷句在核心（core/turns.mjs），跟平行沙盒 app 同一套。
+// 本機斷句在核心（core/turns.mjs），跟平行驗收 app 同一套。
 export { AudioTurnDetector, TurnSplitter } from '../core/turns.mjs';

@@ -1,4 +1,4 @@
-// 蘋果 Vision 認字（JXA）：Mac 小程式的 AX 小幫手（截視窗）和 vision-ocr.js（傳一張圖進來，平行沙盒桌面版同步一份去用）
+// 蘋果 Vision 認字（JXA）：Mac 小程式的 AX 小幫手（截視窗）和 vision-ocr.js（傳一張圖進來，平行驗收桌面版同步一份去用）
 // 共用這一份設定。精準模式（快速模式認不出中文）、繁中＋簡中＋英文、開語言校正。圖片只在記憶體裡，認完就丟。
 // visionItems(cgImage) → [{ text, x, y, w, h }]：位置是 0–1、左上角原點；排順序、接成文字在核心（core/ocr.mjs）。
 ObjC.import('Vision');

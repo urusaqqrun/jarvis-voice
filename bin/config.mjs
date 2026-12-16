@@ -15,7 +15,7 @@
 //                                      // apiKeyFile：key 放在別的檔案時填路徑（純 key，或含 OPENAI_API_KEY= 的 .env）
 //                                      // prompt：一兩句話講這是什麼場合；keywords／vocabularyFile：會講到的專有名詞，一行一個
 //                                      // languages：預期的語言（例如 ["zh", "en"]）；舊的 language 單一字串也接受
-//   "parallelsandbox": { "apiKey": "", "apiUrl": "https://api.parallelsandbox.com" },
+//   "parallelsandbox": { "apiKey": "", "apiUrl": "https://api.parallelpreview.com" },
 //   "account": { "apiUrl": "https://app-api.jarvis-voice.com" },
 //                                      // JarvisVoice 帳號（選單「登入 JarvisVoice…」）：不用 key，轉寫與 AI 整理用帳號點數（選單「購買點數…」買）。
 //                                      // token 存在鑰匙圈，不寫進這個檔；登入時記下原本的 engine 與 AI 整理（previous），登出時換回來
@@ -63,6 +63,7 @@
 // }
 
 import { execFile, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -109,7 +110,7 @@ export function defaults() {
       apiKey: '', apiKeyFile: '', model: 'gpt-transcribe', languages: [], language: '', prompt: '',
       keywords: [], vocabularyFile: join(STATE_DIR, 'vocabulary.txt'),
     },
-    parallelsandbox: { apiKey: '', apiUrl: 'https://api.parallelsandbox.com' },
+    parallelsandbox: { apiKey: '', apiUrl: 'https://api.parallelpreview.com' },
     account: { apiUrl: 'https://app-api.jarvis-voice.com' },
     ai: {
       enabled: true, provider: 'deepseek', models: {}, keys: {}, keyFiles: {}, keyCommands: {},
@@ -126,7 +127,7 @@ export function defaults() {
   };
 }
 
-// 平行沙盒的 key 沒寫在設定檔時，借用 ~/.claude.json 裡 parallelsandbox MCP 的設定。
+// 平行驗收的 key 沒寫在設定檔時，借用 ~/.claude.json 裡平行驗收 MCP 的設定（12/06 改名後叫 parallelpreview，舊的叫 parallelsandbox；環境變數名沒改）。
 function parallelSandboxFromClaudeJson() {
   const files = [];
   if (process.env.CLAUDE_CONFIG_DIR) files.push(join(process.env.CLAUDE_CONFIG_DIR, '.claude.json'));
@@ -136,11 +137,29 @@ function parallelSandboxFromClaudeJson() {
     try {
       const config = JSON.parse(readFileSync(file, 'utf8'));
       const servers = [config.mcpServers, ...Object.values(config.projects ?? {}).map((p) => p?.mcpServers)];
-      const env = servers.find((s) => s?.parallelsandbox?.env?.PARALLELSANDBOX_API_KEY)?.parallelsandbox.env;
-      if (env) return { apiKey: env.PARALLELSANDBOX_API_KEY, apiUrl: env.PARALLELSANDBOX_API_URL };
+      for (const name of ['parallelpreview', 'parallelsandbox']) {
+        const env = servers.find((s) => s?.[name]?.env?.PARALLELSANDBOX_API_KEY)?.[name].env;
+        if (env) return { apiKey: env.PARALLELSANDBOX_API_KEY, apiUrl: env.PARALLELSANDBOX_API_URL };
+      }
     } catch { /* 壞檔就看下一個 */ }
   }
   return {};
+}
+
+// 沒有 API key 時，借用平行驗收 MCP（parallelpreview-mcp）在這台電腦登入存下的 token：
+// ~/.parallelsandbox/oauth-<MCP 網址的 sha256 前 32 碼>.json，新網域那份優先。control 的 /v1 收這個 token。
+// 這裡只讀不換新：過期了由 MCP 下次用到時自己換，換好這裡下一次連線就讀到。
+const PARALLELPREVIEW_MCP_URLS = ['https://mcp.parallelpreview.com/mcp', 'https://mcp.parallelsandbox.com/mcp'];
+export function parallelPreviewSignInToken() {
+  const dir = process.env.PARALLELSANDBOX_AUTH_DIR || join(homedir(), '.parallelsandbox');
+  for (const url of PARALLELPREVIEW_MCP_URLS) {
+    const file = join(dir, `oauth-${createHash('sha256').update(new URL(url).href).digest('hex').slice(0, 32)}.json`);
+    try {
+      const state = JSON.parse(readFileSync(file, 'utf8'));
+      if (state.tokens?.access_token && state.expiresAt > Date.now() + 60_000) return state.tokens.access_token;
+    } catch { /* 沒登入過或壞檔就看下一個 */ }
+  }
+  return '';
 }
 
 // key 放在別的檔案：整個檔案就是 key，或是 .env 裡的 OPENAI_API_KEY=（DeepSeek、Claude 是各自的變數名）

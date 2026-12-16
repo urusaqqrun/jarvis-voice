@@ -21,7 +21,7 @@ const { createRealtimeEngine, openaiConnector } = await import('../bin/engines/r
 const { createLocalEngine } = await import('../bin/engines/local.mjs');
 const { findFfmpeg } = await import('../bin/common.mjs');
 
-test('簡體轉台灣正體、固定替換、平行沙盒已轉好的不再轉', () => {
+test('簡體轉台灣正體、固定替換、平行驗收已轉好的不再轉', () => {
   assert.equal(finishText('帮我看一下部署表，顺便把测试跑完。'), '幫我看一下部署表，順便把測試跑完。');
   assert.equal(finishText('打开软件', { output: 'traditional' }), '開啟軟體');
   assert.equal(finishText('幫我把測籃改掉', { replacements: { 測籃: '側欄' } }), '幫我把側欄改掉');

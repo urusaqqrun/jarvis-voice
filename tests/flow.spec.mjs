@@ -1,5 +1,5 @@
 // 核心的流程（core/flow.mjs、segment.mjs、bubble.mjs）：一段話講完之後怎麼處理、幾句合成一段、小框的階段。
-// Mac 小程式、CubeLV、平行沙盒都照這一份；接頭都傳假的進去。
+// Mac 小程式、CubeLV、平行驗收都照這一份；接頭都傳假的進去。
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

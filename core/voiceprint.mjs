@@ -11,7 +11,7 @@
 //   - 換了麥克風，自己只剩 0.2～0.4：樣本要用同一支麥克風錄（Mac 用平常收音的那支，第一次開就從講話裡錄；CubeLV 每支麥克風各一份）。
 //   - 旁邊有人講話（別人音量是自己的 1/3～1/2）：門檻 0.3 自己被擋 9～16%。
 //
-// 手機不裝模型（CubeLV、平行沙盒）：聲紋由轉寫的後端算（同一個 CAM++ 模型），規則照樣在這裡、跑在前端——
+// 手機不裝模型（CubeLV、平行驗收）：聲紋由轉寫的後端算（同一個 CAM++ 模型），規則照樣在這裡、跑在前端——
 // 前端把 gate()（參考聲紋＋門檻）交給後端，後端每句照 passesGate 擋；每句的聲紋送回前端，由 createRemoteVoiceprint 記樣本、越用越準。
 // 計劃：CubeLV cubelv_docs/計劃/2026-10-19_只聽我的聲音_後端聲紋.md
 //
@@ -101,7 +101,7 @@ export function continuationGate(gate, { seconds, startMs, previous }) {
   return { ...gate, shortThreshold: gate.threshold };
 }
 
-// 後端照這條擋（CubeLV ai_prompt、平行沙盒 control 各寫一份同樣的判斷）：沒有擋法（還在錄樣本）、算不出聲紋都放行；
+// 後端照這條擋（CubeLV ai_prompt、平行驗收 control 各寫一份同樣的判斷）：沒有擋法（還在錄樣本）、算不出聲紋都放行；
 // 短句用短句的門檻。跟 judge() 的放不放行一樣。
 export function passesGate(gate, score, sec) {
   if (!gate || score === null || score === undefined) return true;

@@ -1,5 +1,5 @@
 // Mac 的「傳一張圖認字」（bin/vision-ocr.js，跟 AX 小幫手共用 bin/vision.js）：畫一張有中英文的圖，看認不認得出來；
-// 同步給平行沙盒桌面版的單一檔案（scripts/sync-mac-ocr.sh）也要一樣能用。只在 macOS 跑。
+// 同步給平行驗收桌面版的單一檔案（scripts/sync-mac-ocr.sh）也要一樣能用。只在 macOS 跑。
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

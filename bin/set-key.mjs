@@ -22,7 +22,7 @@ import { OWN_KEY_NAMES, OWN_KEY_PROVIDERS, cleanKey, ownKeyStore } from './own-k
 const emit = (event) => process.stdout.write(`${JSON.stringify({ type: 'key', ...event })}\n`);
 const zh = /^zh/i.test(process.env.VOICE_DICTATION_LANG || process.env.LANG || '');
 const t = (zhText, enText) => (zh ? zhText : enText);
-const ENGINE_NAMES = { local: t('本機辨識', 'on-device'), openai: 'OpenAI', account: t('JarvisVoice 帳號', 'JarvisVoice account'), parallelsandbox: t('平行沙盒', 'ParallelSandbox') };
+const ENGINE_NAMES = { local: t('本機辨識', 'on-device'), openai: 'OpenAI', account: t('JarvisVoice 帳號', 'JarvisVoice account'), parallelsandbox: t('平行驗收', 'ParallelPreview') };
 
 // 實際打一次：OpenAI、DeepSeek、Claude 跑一段 AI 整理，Jev 跑一題第三層決策（都跟 ai-check 同一套）。回 { ms }，不通丟錯
 export async function testKey(provider, key, config) {

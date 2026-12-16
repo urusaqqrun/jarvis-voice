@@ -3,7 +3,7 @@
 // 帶起常駐程式 bin/listen.mjs（它掛了 3 秒後自己重開），狀態全顯示在選單列的圖示上。
 // 圖示平常是「JarvisVoice」標誌：單循環箭頭包住三條聲波（自動＋聲音）；有事時整個換成大圖（看「選單列圖示」那段）。
 // 固定寬度、不加字（加字會讓旁邊的圖示跳來跳去），顏色交給系統（範本圖，跟其他選單列圖示同色）。
-// 選單可以切轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令，
+// 選單可以切轉寫（本機／OpenAI／JarvisVoice 帳號／平行驗收）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令，
 // 改的是設定檔，常駐程式會自己換；「設定自己的 key…」選一家、在對話框貼 key，帶起 bin/set-key.mjs 先測一次、通了才存進鑰匙圈；
 // 「登入 JarvisVoice…」帶起 bin/login.mjs（瀏覽器登入，不用 key、用帳號點數），跟自己的 key、本機辨識並列，不是預設；
 // 「換回原文」把上一段 AI 整理過的字換回轉寫原稿。
@@ -24,13 +24,13 @@ const LANG = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('V
 const ZH = /^zh/i.test(LANG);
 // t、statePath、fm 用 function 宣告：app/onboarding.js 另外 eval，看不到這個檔的 const
 function t(zh, en) { return ZH ? zh : en; }
-const ENGINE_NAMES = { local: t('本機', 'on-device'), openai: 'OpenAI', account: t('JarvisVoice 帳號', 'JarvisVoice account'), parallelsandbox: t('平行沙盒', 'ParallelSandbox') };
+const ENGINE_NAMES = { local: t('本機', 'on-device'), openai: 'OpenAI', account: t('JarvisVoice 帳號', 'JarvisVoice account'), parallelsandbox: t('平行驗收', 'ParallelPreview') };
 // 轉寫子選單：免費的本機排第一，JarvisVoice 帳號跟自己的 key 並列
 const ENGINE_ITEMS = {
   local: t('本機（免費，聲音不離開電腦）', 'On-device (free, audio stays on your Mac)'),
   openai: t('OpenAI（自己的 key）', 'OpenAI (your own key)'),
   account: t('JarvisVoice 帳號（用點數，不用 key）', 'JarvisVoice account (uses credits, no key)'),
-  parallelsandbox: t('平行沙盒', 'ParallelSandbox'),
+  parallelsandbox: t('平行驗收', 'ParallelPreview'),
 };
 const GUIDE_URL = 'https://github.com/urusaqqrun/jarvis-voice#readme';
 const AI_NAMES = { openai: 'OpenAI', deepseek: 'DeepSeek', claude: 'Claude', account: t('JarvisVoice 帳號', 'JarvisVoice account') };

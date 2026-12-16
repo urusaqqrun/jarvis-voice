@@ -285,7 +285,7 @@ function ocr({ pid, ask = true }) {
   const image = $.CGWindowListCreateImage($.CGRectNull, $.kCGWindowListOptionIncludingWindow, win.id,
     $.kCGWindowImageBoundsIgnoreFraming | $.kCGWindowImageBestResolution);
   if (!image) return { permission: true, items: [] };
-  // 認字設定在 vision.js（跟平行沙盒桌面版同一份）；位置從 0–1 換成螢幕座標
+  // 認字設定在 vision.js（跟平行驗收桌面版同一份）；位置從 0–1 換成螢幕座標
   const items = visionItems(image).map((i) => ({ text: i.text, x: win.x + i.x * win.w, y: win.y + i.y * win.h, w: i.w * win.w, h: i.h * win.h }));
   // 排順序、接成文字在核心（core/ocr.mjs），由 bin/ax.mjs 收到後處理
   return { permission: true, items };

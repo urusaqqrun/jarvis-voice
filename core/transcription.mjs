@@ -1,5 +1,5 @@
-// JarvisVoice 核心：雲端即時轉寫（OpenAI Realtime 的 transcription 協定）。Mac 小程式、CubeLV、平行沙盒共用這一份。
-//   - 連到哪裡由呼叫端的 connect() 決定：OpenAI 直連（自己的 key）、平行沙盒 control 的 /v1/transcription、CubeLV 後端的 /ws/transcription。
+// JarvisVoice 核心：雲端即時轉寫（OpenAI Realtime 的 transcription 協定）。Mac 小程式、CubeLV、平行驗收共用這一份。
+//   - 連到哪裡由呼叫端的 connect() 決定：OpenAI 直連（自己的 key）、平行驗收 control 的 /v1/transcription、CubeLV 後端的 /ws/transcription。
 //   - 送音：24 kHz PCM16 的 input_audio_buffer.append；斷句在本機（turns.mjs），每講完一句 commit 一次。
 //   - 連線前的聲音先排著，連上再補送，按下就能講；每次連線都重新叫 connect()（語音 token 一分鐘就過期）。
 //   - 連線斷了或 OpenAI 回錯（手機換網路、連線滿 10 分鐘被關掉）：重開連線，把還沒拿到逐字稿的聲音與斷句照原順序重送；
@@ -665,7 +665,7 @@ export function transcribeClip({ connect, audio, log = () => {}, timeoutMs = CLI
 export const AUDIO_GAP_MS = 300;
 
 // createSpeechTranscription —— 一段錄音的轉寫：收音那一頭每 100 ms 送一批樣本進來（push），這裡斷句、送音、等字。
-// 平行沙盒（輸入框聽寫、驗收錄影的逐句字幕）、CubeLV（輸入框聽寫）都用這個；收音（瀏覽器的 AudioWorklet）在各 app。
+// 平行驗收（輸入框聽寫、驗收錄影的逐句字幕）、CubeLV（輸入框聽寫）都用這個；收音（瀏覽器的 AudioWorklet）在各 app。
 //   push(samples, { startSample, at })：samples 是 Int16Array；startSample 是收音那一頭的第幾個樣本，at 是這批收完的時間（Date.now()）。
 //   cut()：講到一半的那句先送出去（收音被中斷、截圖分界）。
 //   checkpoint(wait)：到目前為止的聲音都切成句子送出，wait 就等字都拿到；回傳到哪一 ms 為止。

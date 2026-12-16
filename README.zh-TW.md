@@ -62,7 +62,7 @@ cd ~/jarvis-voice
 用 Claude Code 的也可以先裝設定 skill：`/plugin install jarvis-voice --marketplace urusaqqrun/jarvis-voice`，再跟它說「幫我設定 JarvisVoice」。Codex、Cursor 等其他 AI：`npx skills add urusaqqrun/jarvis-voice`。
 
 AI 會：
-- 從你打過的字裡找出常講的詞，寫進 `~/.voice-dictation/vocabulary.txt`，跑測試比較加詞彙前後的準度。實測 4 句中英夾雜的開發用語：不加詞彙整句全對 1/4，加了 4/4（「平行沙河」變回「平行沙盒」、「香芹卡」變回「鑲嵌卡」）。
+- 從你打過的字裡找出常講的詞，寫進 `~/.voice-dictation/vocabulary.txt`，跑測試比較加詞彙前後的準度。實測 4 句中英夾雜的開發用語：不加詞彙整句全對 1/4，加了 4/4（產品名的同音錯字變回正確的字、「香芹卡」變回「鑲嵌卡」）。
 - 跟你說明 AI 整理會送出什麼、要多少錢，問你要用 OpenAI、DeepSeek 還是 Claude；請你從選單「設定自己的 key…」貼上 key（或貼進只有你讀得到的檔案）；把開關寫進設定檔；跑 `node ~/jarvis-voice/bin/ai-check.mjs` 確認 AI 和決策器都通。
 
 ## 平常怎麼用
@@ -80,7 +80,7 @@ AI 會：
 - **游標旁的小框**：講話中寫聽到、還沒打進框的字（講不到 1 秒、聲紋還沒比夠、預覽還沒打上去的那句），字都已經打進框就只寫狀態（邊講邊打、整理中、已整理）；游標不在框裡就寫聽到的全部，再來是「整理中」「已貼上」。語音指令會顯示做到哪一步，沒貼上、出錯也會寫原因。小框不會搶走游標，滑鼠點得穿過去。
 - **游標不在輸入框時**（例如在看網頁本身、在 Finder 選檔案）：沒開「自動找輸入框」就不寫，圖示會短暫變成叉叉，可以點選單的「複製上一句」把那段拿回來；開了就挑視窗裡該寫的輸入框寫進去。
 - **開會時不收音**：Zoom、Teams、FaceTime、Webex 在最前面時不收音。旁邊有人講話、在放影片，就按選單的「暫停收音」。
-- **選單**：暫停／繼續、複製上一句、換回原文、轉寫（本機／OpenAI／JarvisVoice 帳號／平行沙盒）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令、編輯專有名詞、編輯設定檔、設定自己的 key、登入／登出 JarvisVoice、購買點數、說明、結束。
+- **選單**：暫停／繼續、複製上一句、換回原文、轉寫（本機／OpenAI／JarvisVoice 帳號／平行驗收）、AI 整理（關／OpenAI／DeepSeek／Claude／JarvisVoice 帳號）、自動找輸入框、語音指令、編輯專有名詞、編輯設定檔、設定自己的 key、登入／登出 JarvisVoice、購買點數、說明、結束。
 
 ## AI 整理（第二層）
 
@@ -133,7 +133,7 @@ AI 會：
 | `openai`（`gpt-live-transcribe`） | 稍差 | 每分鐘 0.017 美元 | OpenAI |
 | `local`（SenseVoice-Small） | 中文不錯，英文較弱，不吃專有名詞 | 免費 | 不離開你的電腦 |
 | `account`（JarvisVoice 帳號） | 同 `gpt-transcribe` | 用帳號的點數（在 app 裡買） | JarvisVoice 的伺服器，再轉給 OpenAI |
-| `parallelsandbox` | 同 `gpt-live-transcribe` | 依平行沙盒的方案 | 平行沙盒，再轉給 OpenAI |
+| `parallelsandbox` | 同 `gpt-live-transcribe` | 依平行驗收的方案 | 平行驗收，再轉給 OpenAI |
 
 只有判定是人聲的片段才會送去轉寫，安靜時什麼都不送。費用已經算進每句前後多帶的約 1.25 秒。換引擎從選單「轉寫」選，或跑 `./install.sh <引擎>`、直接改設定檔，存檔後幾秒內就會套用。
 
@@ -223,7 +223,7 @@ AI 會：
 - `app/main.js`：選單列小程式的外殼，用 macOS 內建的 `osacompile` 包成 `JarvisVoice.app`，不用 Xcode。麥克風與輔助使用權限都算在它頭上。
 - `app/ui.js`：選單列的介面，以及帶起常駐程式的邏輯。外殼啟動時才讀進來，所以改它不用重包 app、權限也不用重給；改完從選單「結束」再打開就生效。
 - `bin/listen.mjs`：常駐程式。它看哪個 app 在最前面，用 ffmpeg 收音、在本機切句，交給轉寫引擎；AI 整理開著就分段交給 AI，再寫進輸入框或執行指令。
-- `bin/engines/`：`batch.mjs`（OpenAI 一般轉寫）、`realtime.mjs`（即時轉寫，OpenAI、JarvisVoice 帳號或平行沙盒）、`local.mjs`（sherpa-onnx 跑 SenseVoice）。
+- `bin/engines/`：`batch.mjs`（OpenAI 一般轉寫）、`realtime.mjs`（即時轉寫，OpenAI、JarvisVoice 帳號或平行驗收）、`local.mjs`（sherpa-onnx 跑 SenseVoice）。
 - `bin/own-keys.mjs`、`bin/set-key.mjs`：選單「設定自己的 key…」（先測再存、key 存鑰匙圈、切換轉寫與 AI 整理）。
 - `bin/account.mjs`、`bin/login.mjs`、`bin/credits.mjs`：JarvisVoice 帳號（瀏覽器授權、token 存鑰匙圈並自動更新、用點數轉寫與 AI 整理、購買點數）。
 - `bin/ax-agent.js`：常駐的「輔助使用」小幫手（JXA）。讀上下文、找輸入框、對焦、貼上（暫存剪貼簿 → Cmd+V → 還原，只送給最前面的 app）、選回剛貼的字、列出畫面上的按鈕並操作。

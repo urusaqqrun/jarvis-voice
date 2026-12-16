@@ -79,7 +79,7 @@ test('讀不到畫面時截圖認字：認出視窗上的字和位置（要螢�
       await new Promise((r) => setTimeout(r, 400));
     }
     assert.ok(labels.some((t) => t.includes('設定')), labels.join('|'));
-    // 順序由核心排（由上往下、由左往右），跟平行沙盒同一套
+    // 順序由核心排（由上往下、由左往右），跟平行驗收同一套
     assert.deepEqual(seen.items.map((x) => x.text), readingOrder(seen.items).map((x) => x.text));
     const both = await ax.call('elements', { pid: win.pid, ocr: 'always' }, 15000);
     assert.equal(both.source, 'ocr');

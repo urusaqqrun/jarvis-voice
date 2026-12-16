@@ -1,5 +1,5 @@
 // JarvisVoice 核心：「自己的 key」直接打各家模型與 TypeSafe Jev（用 fetch，Node 18+ 和瀏覽器都能跑）。
-// CubeLV、平行沙盒不用這個，改接自己的後端（扣點數、平台吸收）。
+// CubeLV、平行驗收不用這個，改接自己的後端（扣點數、平台吸收）。
 
 import { hedge } from './hedge.mjs';
 

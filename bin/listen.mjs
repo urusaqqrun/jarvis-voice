@@ -49,7 +49,7 @@ import { createDecider, intentQuestion } from './decide.mjs';
 import { createLearner } from './learn.mjs';
 import { createVocabAuto } from './vocab-auto.mjs';
 import { finishText, isSpeech, withSpacing } from './text.mjs';
-// 一段話講完之後怎麼處理、幾句合成一段、小框的階段：都在核心（網頁版、平行沙盒同一份），這裡只接 Mac 的接頭
+// 一段話講完之後怎麼處理、幾句合成一段、小框的階段：都在核心（網頁版、平行驗收同一份），這裡只接 Mac 的接頭
 import { judgeInField, judgeUtterance, pickTarget, planOutput } from '../core/flow.mjs';
 import { createSegmenter, heardText, speechBubble } from '../core/segment.mjs';
 import { createDraftWriter } from '../core/draft.mjs';
@@ -336,7 +336,7 @@ const allowed = (bundle) => (process.env.VOICE_DICTATION_APPS
 
 let ffmpeg = null;
 let captureRetryAt = 0;
-// 斷句與開口前 0.4 秒的預錄都在核心（core/turns.mjs 的 TurnSplitter，跟 網頁版、平行沙盒同一份）
+// 斷句與開口前 0.4 秒的預錄都在核心（core/turns.mjs 的 TurnSplitter，跟 網頁版、平行驗收同一份）
 let splitter = new TurnSplitter();
 let detector = splitter.detector;
 let pendingChunks = [];

@@ -362,7 +362,7 @@ export function createSession(apiUrl, { stateDir = STATE_DIR, store, now = Date.
   };
 
   // 轉寫連線：先確認 token 與點數，再連 /ws/transcription（後端轉給 OpenAI、轉台灣正體字形，照分鐘扣點）。
-  // turns=local：斷句在本機、每講完一句 commit（同網頁版與平行沙盒），後端用 gpt-transcribe；language 是 zh-Hant／en／ja，空的讓模型自己判斷。
+  // turns=local：斷句在本機、每講完一句 commit（同網頁版與平行驗收），後端用 gpt-transcribe；language 是 zh-Hant／en／ja，空的讓模型自己判斷。
   // token 放 Authorization header，不放網址（網址會進伺服器的 access log）
   const transcriptionTarget = async ({ language = '' } = {}) => {
     await check();

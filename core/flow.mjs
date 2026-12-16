@@ -1,4 +1,4 @@
-// JarvisVoice 核心：一段話講完之後怎麼處理。Mac 小程式、CubeLV、平行沙盒都照這一份規則，各 App 只給接頭
+// JarvisVoice 核心：一段話講完之後怎麼處理。Mac 小程式、CubeLV、平行驗收都照這一份規則，各 App 只給接頭
 // （AI 整理、決策器、看畫面、找輸入框、寫進去）。
 //   1. judgeUtterance：AI 整理，順便判斷是不是指令。
 //   2. planOutput：整理完要做什麼——指令、刪掉剛剛那段、換回原文、只有語氣詞不寫、寫字、（App 開了 navigate 時）去某個地方。

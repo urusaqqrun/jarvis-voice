@@ -1,4 +1,4 @@
-// 核心的輸入框聽寫寫回規則（core/dictation.mjs）：CubeLV、平行沙盒的輸入框共用。模型用假的。
+// 核心的輸入框聽寫寫回規則（core/dictation.mjs）：CubeLV、平行驗收的輸入框共用。模型用假的。
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

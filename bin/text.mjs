@@ -20,7 +20,7 @@ function convert(text, output) {
   return text;
 }
 
-// { output, replacements, alreadyTraditional }：平行沙盒的繁中帳號伺服器已經轉好，不再轉一次。
+// { output, replacements, alreadyTraditional }：平行驗收的繁中帳號伺服器已經轉好，不再轉一次。
 export function finishText(text, { output = 'traditional', replacements = {}, alreadyTraditional = false } = {}) {
   let result = text.trim();
   if (!(alreadyTraditional && output === 'traditional')) result = convert(result, output);

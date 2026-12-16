@@ -1,7 +1,7 @@
 // 傳一張圖認字：stdin 給圖片（JPEG／PNG 的 base64），stdout 回 {"items":[{ text, x, y, w, h }]}（0–1、左上角原點），
 // 圖解不開回 {"error":"..."}。認字設定在 vision.js（跟 AX 小幫手截視窗認字同一份）。
 // 用法：base64 -i shot.png | osascript -l JavaScript bin/vision-ocr.js
-// 平行沙盒桌面版用 scripts/sync-mac-ocr.sh 同步一份（vision.js 併進同一個檔），在 Mac 上認接管畫面那一格。
+// 平行驗收桌面版用 scripts/sync-mac-ocr.sh 同步一份（vision.js 併進同一個檔），在 Mac 上認接管畫面那一格。
 ObjC.import('Foundation');
 ObjC.import('CoreGraphics');
 ObjC.import('ImageIO');

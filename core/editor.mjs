@@ -2,7 +2,7 @@
 // 選取、畫面上看得到的字）交給 LLM，整理成使用者本來想打的字：去贅字、去結巴、改口只留結果、條列、標點、依 app 調語氣、
 // 專有名詞。選取了字又講指令（「改正式一點」）就改寫選取的字。開了指令模式時，回 command（目標、要搜尋的字、要寫的訊息、
 // 要切去的 app）。
-// 這裡只有規則和解析，不打網路：模型由呼叫端傳 complete({ system, user, schema }) 進來（自己的 key、CubeLV、平行沙盒都行）。
+// 這裡只有規則和解析，不打網路：模型由呼叫端傳 complete({ system, user, schema }) 進來（自己的 key、CubeLV、平行驗收都行）。
 
 import { onlyFiller } from './text.mjs';
 
