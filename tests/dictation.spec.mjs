@@ -11,11 +11,11 @@ test('AI 整理：上下文和原稿交給共用規則，回整理好的字', as
   let seen = null;
   const outcome = await core.polishTranscript({
     transcript: '嗯那個這個按鈕太小了',
-    context: { app: '平行沙盒', window: '驗收 CubeLV', screen: '箱子目標：上架', field: { editable: true, before: '請看' } },
+    context: { app: '平行驗收', window: '驗收 CubeLV', screen: '箱子目標：上架', field: { editable: true, before: '請看' } },
     complete: async (request) => { seen = request; return JSON.stringify({ mode: 'insert', text: ' 這個按鈕太小了。', goal: '', app: '', message: '' }); },
   });
   assert.deepEqual(outcome, { kind: 'polished', text: '這個按鈕太小了。' });
-  assert.match(seen.user, /<app>平行沙盒/);
+  assert.match(seen.user, /<app>平行驗收/);
   assert.match(seen.user, /<before>請看<\/before>/);
   assert.match(seen.user, /<screen>箱子目標：上架<\/screen>/);
   assert.ok(seen.signal instanceof AbortSignal);

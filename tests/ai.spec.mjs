@@ -47,9 +47,9 @@ test('AI 整理的提示：上下文都放進去、游標欄位一定有；開�
   const { system, user } = buildPrompt({
     transcript: '嗯明天四點',
     context: { app: 'Slack', bundle: 'com.tinyspeck.slackmacgap', window: 'Jason', url: '', field: { label: '訊息', role: 'AXTextArea', before: '好，', after: '', selected: '' } },
-    style: '口語', vocabulary: ['CubeLV', '平行沙盒'],
+    style: '口語', vocabulary: ['CubeLV', '平行驗收'],
   });
-  assert.match(system, /<vocabulary>\nCubeLV\n平行沙盒\n<\/vocabulary>/);
+  assert.match(system, /<vocabulary>\nCubeLV\n平行驗收\n<\/vocabulary>/);
   assert.doesNotMatch(system, /- command：/);
   assert.match(user, /<app>Slack（com.tinyspeck.slackmacgap）（只是使用者正在打字的地方/);
   assert.match(user, /<field>訊息，AXTextArea<\/field>/);
@@ -363,9 +363,9 @@ test('傳訊息給某人也走操作代理：切到 LINE → 點截圖認出來�
 });
 
 test('自動學詞：找出使用者改過的那段、只算換掉的字', () => {
-  assert.equal(extractEdited('好，幫我把平行沙盒開起來。謝謝', '好，', '謝謝'), '幫我把平行沙盒開起來。');
+  assert.equal(extractEdited('好，幫我把平行驗收開起來。謝謝', '好，', '謝謝'), '幫我把平行驗收開起來。');
   assert.equal(extractEdited('全部換掉了', '好，', ''), null);
-  assert.deepEqual(replacedChunks('幫我把平行沙和開起來', '幫我把平行沙盒開起來'), [{ from: '和', to: '盒' }]);
+  assert.deepEqual(replacedChunks('幫我把平行驗手開起來', '幫我把平行驗收開起來'), [{ from: '手', to: '收' }]);
   assert.deepEqual(replacedChunks('部署到 cube LV', '部署到 CubeLV'), [{ from: 'c', to: 'C' }]); // 刪掉的空白不算
   assert.deepEqual(replacedChunks('好', '好啊我晚點看'), []); // 只是多打字
 });
@@ -383,14 +383,14 @@ function vocabFixture(manual, opts = {}) {
 }
 
 test('詞彙表自動更新：加在最後的自動區、你自己寫的不動、已經有的不重複、網址路徑不收', () => {
-  const { vocab, read } = vocabFixture('# 產品\nCubeLV\n平行沙盒  # 中文名\n');
+  const { vocab, read } = vocabFixture('# 產品\nCubeLV\n平行驗收  # 中文名\n');
   assert.equal(vocab.promote('JarvisVoice', 'edit'), true);
   assert.equal(vocab.promote('jarvisvoice', 'screen'), false);
   assert.equal(vocab.promote('cubelv', 'edit'), false); // 你自己寫過
   assert.equal(vocab.promote('https://jarvis-voice.com', 'edit'), false);
   assert.equal(vocab.promote('~/jarvis-voice/bin', 'edit'), false);
-  assert.equal(read(), `# 產品\nCubeLV\n平行沙盒  # 中文名\n\n${AUTO_HEADER}\nJarvisVoice\n`);
-  assert.deepEqual(splitVocabulary(read()), { manualText: '# 產品\nCubeLV\n平行沙盒  # 中文名', manual: ['CubeLV', '平行沙盒'], auto: ['JarvisVoice'] });
+  assert.equal(read(), `# 產品\nCubeLV\n平行驗收  # 中文名\n\n${AUTO_HEADER}\nJarvisVoice\n`);
+  assert.deepEqual(splitVocabulary(read()), { manualText: '# 產品\nCubeLV\n平行驗收  # 中文名', manual: ['CubeLV', '平行驗收'], auto: ['JarvisVoice'] });
   assert.equal(plausibleTerm('Route 53'), true);
   assert.equal(plausibleTerm('2330'), false);
 });

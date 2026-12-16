@@ -20,13 +20,13 @@ function recognize(script, input) {
 
 test('傳一張圖認字：中英文都認得出來，位置是 0–1、左上角原點，順序交給核心', { skip, timeout: 60_000 }, () => {
   const png = join(work, 'text.png');
-  execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', join(ROOT, 'tests', 'fixtures', 'text-image.js'), png, '平行沙盒 驗收清單', 'Submit 送出']);
+  execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', join(ROOT, 'tests', 'fixtures', 'text-image.js'), png, '平行驗收 驗收清單', 'Submit 送出']);
   const { items } = recognize(join(ROOT, 'bin', 'vision-ocr.js'), readFileSync(png).toString('base64'));
   const text = ocrText(items);
-  assert.match(text, /平行沙盒/, text);
+  assert.match(text, /平行驗收/, text);
   assert.match(text, /驗收/, text);
   assert.match(text, /Submit/, text);
-  assert.ok(text.indexOf('平行沙盒') < text.indexOf('Submit'), `上面那行先：${text}`);
+  assert.ok(text.indexOf('平行驗收') < text.indexOf('Submit'), `上面那行先：${text}`);
   for (const i of items) assert.ok(i.x >= 0 && i.y >= 0 && i.x + i.w <= 1.001 && i.y + i.h <= 1.001, JSON.stringify(i));
   assert.deepEqual(recognize(join(ROOT, 'bin', 'vision-ocr.js'), 'not an image'), { error: '圖片解不開' });
 
@@ -39,5 +39,5 @@ test('傳一張圖認字：中英文都認得出來，位置是 0–1、左上�
     throw err;
   }
   assert.match(readFileSync(synced, 'utf8'), /^\/\/ 從 jarvis-voice@\w+ 的 bin\/vision\.js/);
-  assert.match(ocrText(recognize(synced, readFileSync(png).toString('base64')).items), /平行沙盒/);
+  assert.match(ocrText(recognize(synced, readFileSync(png).toString('base64')).items), /平行驗收/);
 });

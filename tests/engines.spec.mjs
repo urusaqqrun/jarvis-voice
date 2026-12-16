@@ -65,11 +65,11 @@ test('OpenAI：預設一般轉寫；key 可以放在 .env 檔；模型名稱決�
 
 test('詞彙檔：一行一個、# 是註解、和設定檔的 keywords 合併去重、拿掉 OpenAI 不收的字元', () => {
   const vocab = join(stateDir, 'vocabulary.txt');
-  writeFileSync(vocab, '# 產品\nCubeLV\n平行沙盒  # 中文名\n\nsession\ncubelv\n<壞>詞\n');
+  writeFileSync(vocab, '# 產品\nCubeLV\n平行驗收  # 中文名\n\nsession\ncubelv\n<壞>詞\n');
   writeFileSync(join(stateDir, 'config.json'), JSON.stringify({ engine: 'openai', openai: { keywords: ['Claude Code', 'CubeLV'], language: 'zh' } }));
   const { config } = loadConfig();
   assert.equal(config.openai.vocabularyFile, vocab); // 預設就讀狀態資料夾的 vocabulary.txt
-  assert.deepEqual(config.openai.keywords, ['Claude Code', 'CubeLV', '平行沙盒', 'session', '壞詞']);
+  assert.deepEqual(config.openai.keywords, ['Claude Code', 'CubeLV', '平行驗收', 'session', '壞詞']);
   assert.deepEqual(config.openai.languages, ['zh']); // 舊的 language 轉成 languages
 });
 
@@ -120,7 +120,7 @@ test('OpenAI 一般轉寫：整句包成 WAV 上傳，先講的先貼（即使�
     const finals = [];
     const errors = [];
     const engine = createBatchEngine({
-      apiKey: 'sk-test', model: 'gpt-transcribe', languages: ['zh', 'en'], prompt: '開發對話', keywords: ['CubeLV', '平行沙盒'],
+      apiKey: 'sk-test', model: 'gpt-transcribe', languages: ['zh', 'en'], prompt: '開發對話', keywords: ['CubeLV', '平行驗收'],
       onFinal: (t) => finals.push(t), onError: (m) => errors.push(m), log: () => {},
     });
     engine.append(speech(0.5, 1));
@@ -134,7 +134,7 @@ test('OpenAI 一般轉寫：整句包成 WAV 上傳，先講的先貼（即使�
     assert.equal(server.calls[0].model, 'gpt-transcribe');
     assert.equal(server.calls[0].language, null); // gpt-transcribe 不收單一 language
     assert.deepEqual(server.calls[0].languages, ['zh', 'en']);
-    assert.deepEqual(server.calls[0].keywords, ['CubeLV', '平行沙盒']);
+    assert.deepEqual(server.calls[0].keywords, ['CubeLV', '平行驗收']);
     assert.equal(server.calls[0].prompt, '開發對話');
     assert.equal(server.calls[0].bytes.toString('ascii', 0, 4), 'RIFF');
     assert.equal(server.calls[0].bytes.length, 44 + 24000);
@@ -397,6 +397,6 @@ test('哪些 app 收音：預設全部，開會的 app 和自己除外；也可�
 test('專有名詞測試的比對：不管空白標點大小寫、算字錯誤率、抓沒講卻出現的詞', () => {
   assert.equal(normalize('Test Flight，送審。'), 'testflight送審');
   assert.equal(charErrorRate('丟到 TestFlight 送審。', '丟到 test flight 送審'), 0);
-  assert.equal(charErrorRate('平行沙盒', '平行沙河'), 0.25);
+  assert.equal(charErrorRate('平行驗收', '平行驗手'), 0.25);
   assert.deepEqual(phantomTerms('今天去吃牛肉麵', '今天去吃牛肉麵 CubeLV', ['CubeLV', '牛肉麵', 'PR']), ['CubeLV']);
 });
