@@ -168,3 +168,26 @@ test('聲紋：先錄 10 秒樣本（混進來的別人剔除）；之後像的�
   vp.reset();
   assert.equal(vp.enrolled(), false);
 });
+
+test('聲紋：最近的聲音只收跟錄好的樣本像到 0.6 以上的句子，店裡的聲音一直被放行也不收、參考聲紋不會越學越偏；存檔裡學偏的讀回時不留', () => {
+  let seed = 11;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const around = (base) => core.normalize(base.map((x) => x + rand() * 0.1));
+  const me = [1, 0, 0, 0, 0, 0, 0, 0];
+  const shop = [0.55, 0.835, 0, 0, 0, 0, 0, 0]; // 店裡的環境聲、旁人：跟你約 0.55，長句門檻照樣放行
+  const vp = core.createVoiceprint();
+  for (let i = 0; i < 4; i += 1) vp.judge(around(me), 3);
+  assert.equal(vp.enrolled(), true);
+  const probe = around(shop);
+  const before = vp.judge(probe, 3, { dryRun: true }).score;
+  for (let i = 0; i < 30; i += 1) assert.equal(vp.judge(around(shop), 3).pass, true);
+  assert.equal(vp.state().recent.length, 0, '店裡的聲音不收進最近的聲音');
+  const after = vp.judge(probe, 3, { dryRun: true }).score;
+  assert.ok(Math.abs(after - before) < 1e-9, `參考聲紋沒有往店裡的聲音偏：${before.toFixed(3)} → ${after.toFixed(3)}`);
+  vp.judge(around(me), 3);
+  assert.equal(vp.state().recent.length, 1, '你的句子照樣收');
+  // 學偏的存檔：最近的聲音全是店裡的聲音，讀回時不留，參考聲紋回到你的樣本
+  const drifted = core.createVoiceprint({ state: { ...JSON.parse(JSON.stringify(vp.state())), recent: Array.from({ length: 10 }, () => around(shop)) } });
+  assert.equal(drifted.state().recent.length, 0, '學偏的最近的聲音不留');
+  assert.ok(Math.abs(drifted.judge(probe, 3, { dryRun: true }).score - before) < 0.05, '讀回後店裡的聲音分數跟只用錄好的樣本一樣');
+});
