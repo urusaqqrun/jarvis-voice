@@ -4,7 +4,7 @@
 
 import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { createVoiceprint, normalize } from '../core/voiceprint.mjs';
+import { VOICEPRINT_SURE, createVoiceprint, normalize } from '../core/voiceprint.mjs';
 
 const require = createRequire(import.meta.url);
 export const VOICEPRINT_MODEL = 'campplus_zh.onnx';
@@ -75,6 +75,13 @@ export function createVoiceprintFilter({ model, file, threshold, minSeconds, sho
       if (!v) return { pass: true, verdict: 'short', score: null, ms: Date.now() - started, v: null };
       const r = dryRun ? vp.judge(v, sec, { dryRun: true }) : record(v, sec);
       return { ...r, ms: Date.now() - started, v };
+    },
+    // 這一小段聲音很確定是你嗎（不記進樣本）：回傳 { sure, score }；還在錄樣本、太短算不出來是 null
+    sure(pcm) {
+      const v = vp.enrolled() ? embed(pcm) : null;
+      if (!v) return null;
+      const score = vp.score(v);
+      return { sure: score >= VOICEPRINT_SURE, score };
     },
     commit(v, sec) {
       return v ? { ...record(v, sec), ms: 0, v } : { pass: true, verdict: 'short', score: null, ms: 0, v: null };

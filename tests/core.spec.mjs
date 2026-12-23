@@ -137,6 +137,7 @@ test('聲紋：先錄 10 秒樣本（混進來的別人剔除）；之後像的�
   const voice = (axis) => core.normalize(Array.from({ length: 8 }, (_, i) => (i === axis ? 1 : 0) + rand() * 0.2));
   const vp = core.createVoiceprint();
   assert.equal(vp.enrolled(), false);
+  assert.equal(vp.score(voice(0)), null, '還在錄樣本：沒有分數');
   assert.equal('needSeconds' in vp, false, '聲紋在背景學：核心不給還要講幾秒');
   // 錄樣本：收滿 10 秒（自己 3 句、中間混一句別人）
   assert.equal(vp.judge(voice(0), 3).verdict, 'enrolling');
@@ -151,6 +152,9 @@ test('聲紋：先錄 10 秒樣本（混進來的別人剔除）；之後像的�
   const other = vp.judge(voice(1), 3);
   assert.equal(other.pass, false);
   assert.ok(other.score < core.VOICEPRINT_THRESHOLD);
+  // 只問分數（不記）：自己的很確定、別人的不是
+  assert.ok(vp.score(voice(0)) >= core.VOICEPRINT_SURE);
+  assert.ok(vp.score(voice(1)) < core.VOICEPRINT_SURE);
   // 短句：像的放行，不像的擋（短句的門檻）
   assert.equal(vp.judge(voice(0), 1).verdict, 'short');
   const shortOther = vp.judge(voice(1), 1);

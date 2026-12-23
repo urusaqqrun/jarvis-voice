@@ -44,7 +44,9 @@ export const CONTINUE_GAP_MS = 2000; // 接著講：上一句講完到這句開�
 export const ENROLL_SECONDS = 10;
 const ENROLL_MIN_TURN = 1; // 錄樣本只收 1 秒以上的句子
 const ENROLL_CLUSTER = 0.45; // 錄樣本時，跟大多數句子像到這個程度才算同一個人（混進來的別人剔除）
-const ADAPT_MIN = 0.5; // 很確定是你的長句：這一場的門檻跟著它的分數走（SESSION_*）
+// 很確定是你：跟參考聲紋像到這個程度。這一場的門檻跟著這種長句的分數走（SESSION_*）；
+// Mac 講話中音量沒過門檻、靠語音模型撐著的那 2 秒也要到這個分數才算是你在講（core/turns.mjs 的 confirm）
+export const VOICEPRINT_SURE = 0.5;
 // 越用越準：2 秒以上、跟錄好的樣本（anchor）像到 0.6 以上的句子加進「最近的聲音」，聲音隨環境、時間變也跟得上。
 // 用錄好的樣本當準：參考聲紋含最近的聲音，拿它挑要收的句子，混進一段店裡的環境聲參考就往那邊偏，同樣的聲音分數跟著變高、
 // 又被收進來，越收越偏（實錄：最近的聲音跟錄好的樣本只剩 0.33～0.41，沒有字的環境聲跟參考 0.75～0.87，一直被當成你）。
@@ -52,7 +54,7 @@ const ADAPT_MIN = 0.5; // 很確定是你的長句：這一場的門檻跟著它
 const ADAPT_ANCHOR = 0.6;
 const ADAPT_SECONDS = 2;
 const ADAPT_KEEP = 10;
-const SESSION_MS = 10 * 60 * 1000; // 同一場：最近 10 分鐘內很確定是你的長句（ADAPT_MIN 以上）
+const SESSION_MS = 10 * 60 * 1000; // 同一場：最近 10 分鐘內很確定是你的長句（VOICEPRINT_SURE 以上）
 const SESSION_MIN = 3; // 滿這麼多句才跟著這場的分數走
 const SESSION_KEEP = 5; // 看最近這麼多句的中位數
 const SESSION_DELTA = 0.45; // 門檻＝中位數減這麼多
@@ -182,7 +184,7 @@ export function createVoiceprint({ state = {}, threshold = VOICEPRINT_THRESHOLD,
       if (sec < minSeconds) { const th = currentShort(); return { pass: score >= th, verdict: score >= th ? 'short' : 'other', score }; }
       if (score < current()) return { pass: false, verdict: 'other', score };
       // 這一場：很確定是你的長句（0.5 以上）分數記下來，門檻跟著走。漏網的旁人（0.3～0.47）不記，不會把門檻往下拉
-      if (score >= ADAPT_MIN) session = [...session.filter((x) => now() - x.at <= SESSION_MS), { at: now(), score: Math.round(score * 1e4) / 1e4 }].slice(-SESSION_KEEP);
+      if (score >= VOICEPRINT_SURE) session = [...session.filter((x) => now() - x.at <= SESSION_MS), { at: now(), score: Math.round(score * 1e4) / 1e4 }].slice(-SESSION_KEEP);
       // 越用越準：2 秒以上、跟錄好的樣本像到 0.6 以上的句子加進「最近的聲音」（規則見 ADAPT_ANCHOR）
       if (sec >= ADAPT_SECONDS && cosine(v, anchor) >= ADAPT_ANCHOR) {
         recent = [...recent, Array.from(v)].slice(-ADAPT_KEEP);
@@ -200,6 +202,8 @@ export function createVoiceprint({ state = {}, threshold = VOICEPRINT_THRESHOLD,
     },
     // 這一場的長句門檻
     threshold: current,
+    // v 跟參考聲紋的分數；還在錄樣本是 null
+    score: (v) => (enrolled.length ? cosine(v, ref) : null),
     // 給後端的擋法：參考聲紋（樣本＋最近的聲音的平均）與這一場的門檻；還在錄樣本是 null。參考聲紋變了才會換成新的陣列
     gate: () => (enrolled.length ? { reference: ref, threshold: current(), shortThreshold: currentShort(), minSeconds } : null),
     reset() {

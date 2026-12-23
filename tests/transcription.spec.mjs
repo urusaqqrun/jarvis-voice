@@ -275,6 +275,79 @@ test('斷句：語音模型說是人聲但音量沒過開口門檻不算開口�
   assert.ok(ended && ended.endMs - ended.startMs < 4000, JSON.stringify(ended));
 });
 
+test('斷句：語音模型撐著的那段要確認是使用者（confirmSpeech）：是就整段算；不是就停在講完的地方，交出去的聲音跟只看音量切的一樣；不到 2 秒自己停的照算', () => {
+  const level = (rms) => {
+    const b = new Int16Array(2400);
+    for (let i = 0; i < b.length; i += 1) b[i] = Math.round((i % 2 ? 1 : -1) * rms * 32767);
+    return b;
+  };
+  // script：[音量, 秒數, 語音模型的判斷]；answer(第幾次問) 是 confirmSpeech 的回答，沒給就不帶 confirmSpeech
+  const run = (script, answer) => {
+    const asked = [];
+    const sp = new core.TurnSplitter({
+      peakOverNoise: 9,
+      confirmSpeech: answer && ((chunks, ms) => {
+        asked.push({ ms, audioMs: chunks.reduce((s, b) => s + b.length, 0) / 48 });
+        return answer(asked.length);
+      }),
+    });
+    const events = [];
+    const turns = [];
+    let sentMs = 0;
+    let t = 0;
+    for (const [rms, seconds, speech] of script) {
+      for (let n = 0; n < seconds * 10; n += 1, t += 100) {
+        const r = sp.push(level(rms), t, speech);
+        sentMs += r.audio.reduce((s, b) => s + b.length, 0) / 48;
+        if (r.tentative) events.push(`先送@${t}`);
+        if (r.resumed) events.push(`作廢@${t}`);
+        if (r.turn) {
+          turns.push({ ...r.turn, sentMs, rejected: r.rejected });
+          sentMs = 0;
+        }
+      }
+    }
+    return { sp, asked, events, turns, leftMs: sentMs };
+  };
+  // 店裡 3 秒環境聲 → 你大聲講 1 秒 → 小聲 5 秒（音量是底噪的 1.75 倍，過不了講話中的門檻，語音模型說是人聲）→ 停
+  const quietTalk = [[0.008, 3, false], [0.04, 1, true], [0.014, 5, true], [0.008, 1.5, false]];
+  const loudOnly = run(quietTalk.map(([rms, seconds]) => [rms, seconds, undefined]));
+  assert.deepEqual(loudOnly.turns, [{ startMs: 3000, endMs: 4000, sentMs: 2200, rejected: false }], '只看音量：小聲的那 5 秒收不到');
+
+  // 確認是你：整段一句，扣著的聲音確認後一起交出去，一批都沒少
+  const mine = run(quietTalk, () => true);
+  assert.deepEqual(mine.turns, [{ startMs: 3000, endMs: 9000, sentMs: 7200, rejected: false }]);
+  assert.deepEqual(mine.asked, [{ ms: 2000, audioMs: 2000 }, { ms: 2000, audioMs: 2000 }], '從確定是你的最後一刻起每滿 2 秒問一次，給的是那 2 秒的聲音');
+  // 只看音量的話這句在 4.9 秒就結束：那一刻先送去轉寫；確認是你就作廢、接著聽。這句確認過是你在小聲講，後面再扣著就不先送了
+  assert.deepEqual(mine.events, ['先送@4900', '作廢@5900']);
+
+  // 不是你（旁邊的人接著講）：這句停在你講完的地方，交出去的聲音跟只看音量切的一模一樣，先送的那份就是結果（不作廢）
+  const other = run(quietTalk, () => false);
+  assert.deepEqual(other.turns, [{ startMs: 3000, endMs: 4000, sentMs: 2200, rejected: true }]);
+  assert.deepEqual(other.events, ['先送@4900']);
+  assert.equal(other.asked.length, 1, '句子結束後旁人繼續講不會再開口、不再問');
+  assert.equal(other.leftMs, 0, '旁人的聲音沒有交出去');
+  assert.equal(other.sp.held.length, 0);
+  assert.equal(other.sp.speaking, false);
+
+  // 你先小聲講了 2 秒（確認是你），旁邊的人才接著講：停在確認過的地方
+  const then = run(quietTalk, (n) => n === 1);
+  assert.deepEqual(then.turns, [{ startMs: 3000, endMs: 6000, sentMs: 4200, rejected: true }]);
+
+  // 句尾小聲的 1.5 秒，不到 2 秒句子就自己停了：照算，不問
+  const tail = run([[0.008, 3, false], [0.04, 1, true], [0.014, 1.5, true], [0.008, 1.5, false]], () => false);
+  assert.deepEqual(tail.turns, [{ startMs: 3000, endMs: 5500, sentMs: 3700, rejected: false }]);
+  assert.equal(tail.asked.length, 0);
+  assert.deepEqual(tail.events, ['先送@4900', '作廢@6300'], '先送的那份少了句尾，作廢重送整句');
+
+  // 剛開麥克風就開口（底噪還沒量好）：確認是你，小聲的部分一樣算；判斷不了（聲紋還沒學好）就照沒有 confirm 的規則，那句只看音量
+  const fresh = [[0.03, 0.5, true], [0.014, 4, true], [0.004, 1.5, false]];
+  assert.deepEqual(run(fresh, () => true).turns.map((x) => [x.startMs, x.endMs]), [[0, 4500]]);
+  const unknown = run(fresh, () => null).turns;
+  assert.deepEqual(unknown.map((x) => [x.startMs, x.endMs, x.rejected]), [[0, 1000, true]]);
+  assert.deepEqual(run(fresh).turns.map((x) => [x.startMs, x.endMs]), [[0, 1000]], '沒有 confirm：同一句');
+});
+
 test('斷句：有聲音但還不到 180 ms 時是 starting（還不知道是開口還是雜音）', () => {
   const d = new core.AudioTurnDetector();
   d.push(new Int16Array(2400), 0);

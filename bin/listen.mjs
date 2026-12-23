@@ -422,10 +422,12 @@ function takeBatch(chunk) {
   const startMs = sentSamples / 24;
   sentSamples += samples.length;
   const wasSpeaking = detector.speaking;
-  const { audio, turn, tentative, resumed } = splitter.push(samples, startMs, speechDetector?.push(samples));
+  const { audio, turn, tentative, resumed, rejected } = splitter.push(samples, startMs, speechDetector?.push(samples));
   takeAudio(audio);
   if (detector.speaking) lastSpeechAt = Date.now();
   if ((detector.speaking || turn) && detector.lastVoiced) lastVoiceAt = Date.now();
+  // 後面那段不是你的聲音：你講完的時間是這句結尾，不是現在
+  if (rejected) lastVoiceAt = Date.now() - (startMs + samples.length / 24 - turn.endMs);
   if (detector.speaking || turn) turnPeak = Math.max(turnPeak, peak);
   if (!wasSpeaking && detector.speaking) speechStarted();
   if (wasSpeaking || detector.speaking) for (const b of audio) { turnAudio.push(b); turnAudioBytes += b.length; }
@@ -437,7 +439,7 @@ function takeBatch(chunk) {
   }
   // 停了 0.4 秒：先比聲紋（不像使用者就不送），再把到這裡的聲音送去轉寫；又開口就作廢
   if (tentative && engine.speculate) {
-    turnVerdict = voiceprint ? voiceprint.check(Buffer.concat(turnAudio, turnAudioBytes), (detector.lastVoiceEnd - detector.currentStartMs) / 1000, { dryRun: true }) : null;
+    turnVerdict = voiceprint ? voiceprint.check(Buffer.concat(turnAudio, turnAudioBytes), (splitter.heardEndMs - detector.currentStartMs) / 1000, { dryRun: true }) : null;
     if (!turnVerdict || turnVerdict.pass) { stageAudio(); engine.speculate(); }
   }
   if (resumed) {
@@ -492,6 +494,15 @@ function startVoiceprint() {
 let lastSpeaker = '';
 
 // 這句是不是使用者講的：還在錄樣本、太短、像使用者都放行；不像就不轉寫。v：停 0.4 秒時算好的聲紋
+// 講話中音量沒過門檻、靠語音偵測撐著的那段是不是你在講（core/turns.mjs 的 confirmSpeech）：聲紋很確定是你才算。
+// 不是你，這句就停在你講完的地方，旁邊的人接著講的話不會帶進來；聲紋還沒學好、算不出來回 null，照斷句核心沒有聲紋時的規則
+function confirmSpeech(chunks, ms) {
+  const r = voiceprint?.sure(Buffer.concat(chunks));
+  if (!r) return null;
+  log(`講話中音量沒過門檻的 ${(ms / 1000).toFixed(1)} 秒：聲紋 ${r.score.toFixed(2)}，${r.sure ? '是你，接著聽' : '不像你，這句到你講完的地方為止'}`);
+  return r.sure;
+}
+
 function judgeTurn(sec, v = null) {
   if (!voiceprint) return { pass: true };
   const r = v ? voiceprint.commit(v, sec) : voiceprint.check(Buffer.concat(turnAudio, turnAudioBytes), sec);
@@ -603,8 +614,9 @@ function showHeard(ignored) {
 function finishTurn() {
   if (carry.length >= 2) takeBatch(Buffer.from(carry.subarray(0, carry.length - (carry.length % 2))));
   carry = Buffer.alloc(0);
-  const { audio, turn } = splitter.finish();
+  const { audio, turn, resumed } = splitter.finish();
   if (turn) {
+    if (resumed) engine.discard?.();
     log(`麥克風停了，講到一半的那句（${((turn.endMs - turn.startMs) / 1000).toFixed(1)} 秒）送去轉寫`);
     takeAudio(audio);
     queueTurn();
@@ -694,7 +706,10 @@ function startCapture() {
   levelPeak = 0;
   levelSince = Date.now();
   // 尖峰門檻用底噪的 9 倍（core/turns.mjs 的 peakOverNoise）：風扇聲裡正常講話才聽得到
-  splitter = new TurnSplitter({ tentativeMs: config.engine === 'openai' ? config.speed.earlyTranscribeMs : 0, peakOverNoise: MAC_PEAK_OVER_NOISE });
+  splitter = new TurnSplitter({
+    tentativeMs: config.engine === 'openai' ? config.speed.earlyTranscribeMs : 0, peakOverNoise: MAC_PEAK_OVER_NOISE,
+    confirmSpeech: voiceprint ? confirmSpeech : null,
+  });
   detector = splitter.detector;
   speechDetector?.reset();
   carry = Buffer.alloc(0);
