@@ -12,7 +12,9 @@
 // speech（選項，push 每批給一個）：語音模型（Mac 用 Silero VAD，bin/speech.mjs）判這批像不像人在講話。
 // 開口要音量過門檻（離麥克風夠近）；開口之後，這批音量沒過門檻、模型說是人聲也算還在講：在吵的地方講到後面小聲下來
 // （音量只有底噪的 1.5～3 倍）不會被當成停頓切掉。旁邊別人小聲講話（底噪的 1.1～1.8 倍）過不了開口門檻，不會切成一句。
-// 模型說是人聲的那幾批跟講話中有人聲的一樣，量底噪時最多記成底噪的 1.2 倍，小聲一直講也不會把底噪拉到講話的音量。
+// 模型的判斷只在底噪量好之後才開口的那句算數：剛開麥克風、底噪還沒量好時什麼聲音都過得了固定門檻，
+// 那句再讓模型撐著，旁邊一直有人講話就停不下來（Mac 12/23 剛開麥克風的那句拖成 19.7 秒）。
+// 講話中模型說是人聲的那幾批跟音量過門檻的一樣，量底噪時最多記成底噪的 1.2 倍；沒在講話時照實記。
 // 沒給（網頁、手機）就只看音量。
 
 const NOISE_WINDOW = 30;
@@ -77,15 +79,14 @@ export class AudioTurnDetector {
     const threshold = Math.max(MIN_LEVEL, noise * (this.activeStart === null ? START_OVER_NOISE : CONTINUE_OVER_NOISE));
     const peakThreshold = this.activeStart === null ? this.startPeak(noise, threshold) : threshold * PEAK_OVER_LEVEL;
     const loud = level >= threshold || peak >= peakThreshold;
-    const voiced = loud || (speech === true && this.activeStart !== null);
+    const voiced = loud || (speech === true && this.activeStart !== null && this.holdNoise);
     if (voiced && !loud) this.quietSpeech += 1;
     this.lastVoiced = voiced;
     // 講話中有人聲的那幾批不把底噪往上拉（最多記成底噪的 1.2 倍）：一直講、中間沒什麼停頓時，3 秒裡大多是自己的聲音，
     // 照原本算底噪會被自己的聲音拉高到 2 倍以上（Mac 10/25 實錄 0.012 → 0.0205），門檻跟著漲，小聲一點的話整段收不到、被切成碎片。
     // 講話中沒聲音的空檔、沒在講話時照原本記，環境變吵還是跟得上；講話中環境真的變吵，底噪也會每 3 秒最多漲 1.2 倍慢慢跟上。
     // 剛開麥克風、底噪還沒量好就開始的那句不壓（照原本跟著環境走）：不然遠處小聲的人聲會一直算在這句裡（Mac 10/25 麥克風重開後拖成 8 秒）
-    // 語音模型說是人聲的那幾批也一樣最多記成底噪的 1.2 倍（講話中、還沒開口都算）
-    this.recentLevels.push((speech === true || (this.activeStart !== null && this.holdNoise && voiced)) && noise > 0 ? Math.min(level, noise * NOISE_RISE_IN_TURN) : level);
+    this.recentLevels.push(this.activeStart !== null && this.holdNoise && voiced && noise > 0 ? Math.min(level, noise * NOISE_RISE_IN_TURN) : level);
     if (this.recentLevels.length > NOISE_WINDOW) this.recentLevels.shift();
     if (!voiced && this.activeStart === null) {
       if (level > this.missLevel) this.missLevel = level;

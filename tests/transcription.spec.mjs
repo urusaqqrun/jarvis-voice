@@ -244,7 +244,7 @@ test('斷句：在吵的地方小聲一直講，語音模型說是人聲就還�
   assert.ok(both.quiet > 50, `音量沒過門檻、模型說是人聲的 ${both.quiet} 批`);
 });
 
-test('斷句：語音模型說是人聲但音量沒過開口門檻不算開口（旁邊別人小聲講話不切成一句、不把底噪往上推）；開口之後小聲下來還在同一句', () => {
+test('斷句：語音模型說是人聲但音量沒過開口門檻不算開口（旁邊別人小聲講話不切成一句）；開口之後小聲下來還在同一句；底噪還沒量好就開口的那句不看語音模型', () => {
   const level = (rms) => {
     const b = new Int16Array(2400);
     for (let i = 0; i < b.length; i += 1) b[i] = Math.round((i % 2 ? 1 : -1) * rms * 32767);
@@ -261,12 +261,18 @@ test('斷句：語音模型說是人聲但音量沒過開口門檻不算開口�
   assert.equal(feed(0.011, 4, true), null); // 旁邊的人小聲講話：底噪的 1.4 倍，模型說是人聲
   assert.equal(d.speaking, false);
   assert.equal(d.starting, false);
-  assert.ok(d.noiseLevel() < 0.0105, `底噪 ${d.noiseLevel().toFixed(4)}`);
   feed(0.04, 0.5, true); // 你開口
   assert.equal(d.speaking, true);
   assert.equal(feed(0.014, 3, true), null, '講到後面小聲下來還在同一句');
   assert.equal(d.quietSpeech, 30);
   assert.ok(feed(0.008, 1, false), '真的停了照常切句');
+
+  // 剛開麥克風、底噪還沒量好就有聲音：那句只看音量，旁邊一直有人講話（模型說是人聲）也照常結束
+  const fresh = new core.AudioTurnDetector({ peakOverNoise: 9 });
+  let at = 0;
+  let ended = null;
+  for (let n = 0; n < 60 && !ended; n += 1, at += 100) ended = fresh.push(level(0.018), at, true);
+  assert.ok(ended && ended.endMs - ended.startMs < 4000, JSON.stringify(ended));
 });
 
 test('斷句：有聲音但還不到 180 ms 時是 starting（還不知道是開口還是雜音）', () => {
