@@ -9,6 +9,11 @@
 // peakOverNoise（選項）：還沒開口時的尖峰門檻改成「底噪的這麼多倍」（不低於 0.055）。預設照上面（底噪 × 3 × 5＝15 倍）；
 // Mac 的內建麥克風在風扇聲裡底噪約 0.009，15 倍是 0.14，比人正常講話的尖峰（0.10～0.18）還高，整句聽不到，Mac 用 9 倍
 // （同時量到沒人講話時的尖峰最大約底噪的 7.5 倍）。
+// speech（選項，push 每批給一個）：語音模型（Mac 用 Silero VAD，bin/speech.mjs）判這批像不像人在講話。
+// 開口要音量過門檻（離麥克風夠近）；開口之後，這批音量沒過門檻、模型說是人聲也算還在講：在吵的地方講到後面小聲下來
+// （音量只有底噪的 1.5～3 倍）不會被當成停頓切掉。旁邊別人小聲講話（底噪的 1.1～1.8 倍）過不了開口門檻，不會切成一句。
+// 模型說是人聲的那幾批跟講話中有人聲的一樣，量底噪時最多記成底噪的 1.2 倍，小聲一直講也不會把底噪拉到講話的音量。
+// 沒給（網頁、手機）就只看音量。
 
 const NOISE_WINDOW = 30;
 const NOISE_WARMUP = 10;
@@ -34,6 +39,7 @@ export class AudioTurnDetector {
   lastVoiced = false; // 最近一批有沒有人聲（算「停了多久」用）
   holdNoise = false; // 這句講話中不讓自己的聲音拉高底噪（開口時底噪已經量好才壓）
   shortBlips = 0; // 有聲音但不到 180 ms、沒算成一句的次數（給呼叫端記 log，自己歸零）
+  quietSpeech = 0; // 講話中音量沒過門檻、語音模型說是人聲的批數（給呼叫端記 log，自己歸零）
   missLevel = 0; // 沒在講話時、沒算成人聲的那幾批裡最大的音量與尖峰（診斷門檻是不是太高，給呼叫端記 log，自己歸零）
   missPeak = 0;
   recentLevels = [];
@@ -56,7 +62,7 @@ export class AudioTurnDetector {
     return this.peakOverNoise ? Math.max(MIN_LEVEL * PEAK_OVER_LEVEL, noise * this.peakOverNoise) : level * PEAK_OVER_LEVEL;
   }
 
-  push(samples, startMs) {
+  push(samples, startMs, speech) {
     if (!samples.length) return null;
     const durationMs = samples.length / 24;
     let sum = 0;
@@ -70,13 +76,16 @@ export class AudioTurnDetector {
     const noise = this.noiseLevel();
     const threshold = Math.max(MIN_LEVEL, noise * (this.activeStart === null ? START_OVER_NOISE : CONTINUE_OVER_NOISE));
     const peakThreshold = this.activeStart === null ? this.startPeak(noise, threshold) : threshold * PEAK_OVER_LEVEL;
-    const voiced = level >= threshold || peak >= peakThreshold;
+    const loud = level >= threshold || peak >= peakThreshold;
+    const voiced = loud || (speech === true && this.activeStart !== null);
+    if (voiced && !loud) this.quietSpeech += 1;
     this.lastVoiced = voiced;
     // 講話中有人聲的那幾批不把底噪往上拉（最多記成底噪的 1.2 倍）：一直講、中間沒什麼停頓時，3 秒裡大多是自己的聲音，
     // 照原本算底噪會被自己的聲音拉高到 2 倍以上（Mac 10/25 實錄 0.012 → 0.0205），門檻跟著漲，小聲一點的話整段收不到、被切成碎片。
     // 講話中沒聲音的空檔、沒在講話時照原本記，環境變吵還是跟得上；講話中環境真的變吵，底噪也會每 3 秒最多漲 1.2 倍慢慢跟上。
     // 剛開麥克風、底噪還沒量好就開始的那句不壓（照原本跟著環境走）：不然遠處小聲的人聲會一直算在這句裡（Mac 10/25 麥克風重開後拖成 8 秒）
-    this.recentLevels.push(this.activeStart !== null && this.holdNoise && voiced && noise > 0 ? Math.min(level, noise * NOISE_RISE_IN_TURN) : level);
+    // 語音模型說是人聲的那幾批也一樣最多記成底噪的 1.2 倍（講話中、還沒開口都算）
+    this.recentLevels.push((speech === true || (this.activeStart !== null && this.holdNoise && voiced)) && noise > 0 ? Math.min(level, noise * NOISE_RISE_IN_TURN) : level);
     if (this.recentLevels.length > NOISE_WINDOW) this.recentLevels.shift();
     if (!voiced && this.activeStart === null) {
       if (level > this.missLevel) this.missLevel = level;
@@ -139,7 +148,7 @@ export class AudioTurnDetector {
 // 斷句加上該送出去的聲音：開口前的 0.4 秒（4 批）先留著，判定開口時一起送，句子開頭的子音才不會被切掉；
 // 講話中每批照送，停頓夠久切一句。沒在講話的聲音不送。
 // push／finish 回傳 { audio, turn, tentative, resumed }：audio 是這次要送出去的聲音（PCM16 的位元組，0～5 批），
-// turn 是切出來的那句（沒有是 null）。
+// turn 是切出來的那句（沒有是 null）。push 的 speech 是語音模型對這批的判斷（AudioTurnDetector 的 speech），沒有就不給。
 // 暫定斷句：講話中停了 tentativeMs（預設 400 ms）先報一次 tentative，呼叫端可以先把到這裡的聲音送去轉寫；
 // 還沒切句又有人聲就報 resumed（先送的那份作廢），沒有就等 850 ms 照常切句，先送的那份就是這句的結果（中間只有靜音）。
 // 存起來的是傳進來那批樣本本身，呼叫端每批要給新的陣列，不能重複用同一塊。
@@ -155,10 +164,10 @@ export class TurnSplitter {
   get speaking() { return this.detector.speaking; }
   get currentStartMs() { return this.detector.currentStartMs; }
 
-  push(samples, startMs) {
+  push(samples, startMs, speech) {
     const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
     const wasSpeaking = this.detector.speaking;
-    const turn = this.detector.push(samples, startMs);
+    const turn = this.detector.push(samples, startMs, speech);
     let audio = [];
     if (wasSpeaking) {
       audio = [bytes];

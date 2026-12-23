@@ -41,6 +41,7 @@ import { DEFAULT_MODELS, PROVIDER_NAMES, editSegment, service } from './editor.m
 import { DEFAULT_URLS } from '../core/providers.mjs';
 import { createBatchEngine } from './engines/batch.mjs';
 import { createLocalEngine, createPreviewer } from './engines/local.mjs';
+import { SPEECH_MODEL, createSpeechDetector } from './speech.mjs';
 import { VOICEPRINT_MODEL, createVoiceprintFilter } from './voiceprint.mjs';
 import { createAudioDebug } from './audio-debug.mjs';
 import { createRealtimeEngine, accountConnector, openaiConnector, parallelSandboxConnector } from './engines/realtime.mjs';
@@ -339,6 +340,8 @@ let captureRetryAt = 0;
 // 斷句與開口前 0.4 秒的預錄都在核心（core/turns.mjs 的 TurnSplitter，跟 網頁版、平行驗收同一份）
 let splitter = new TurnSplitter();
 let detector = splitter.detector;
+// 聽有沒有人在講話的語音模型（bin/speech.mjs）：每批告訴斷句像不像人聲，開口之後小聲下來過不了音量門檻也算還在講；沒裝模型是 null，只看音量
+let speechDetector = null;
 let pendingChunks = [];
 let pendingBytes = 0;
 let carry = Buffer.alloc(0);
@@ -389,6 +392,7 @@ function trackLevel(samples) {
   if (levelPeak === 0) notes.push('完全沒聲音，多半是剛給麥克風權限前就開了，重開麥克風');
   if (levelPeak >= 0.99) notes.push('有爆音（音量到頂），轉寫可能會錯');
   if (detector.shortBlips) notes.push(`${detector.shortBlips} 次聲音不到 0.18 秒，當雜音沒算成一句`);
+  if (detector.quietSpeech) notes.push(`${(detector.quietSpeech / 10).toFixed(1)} 秒講話中音量沒過門檻、語音偵測聽得出還在講`);
   const gotSec = receivedBytes / (SAMPLE_RATE * 2);
   const wallSec = (Date.now() - levelSince) / 1000;
   if (wallSec - gotSec > 0.5) notes.push(`這 ${wallSec.toFixed(1)} 秒只收到 ${gotSec.toFixed(1)} 秒聲音`);
@@ -405,6 +409,7 @@ function trackLevel(samples) {
   // 權限詢問還沒按允許時開的麥克風，允許之後也一直收到 0：重開一次就好
   if (levelPeak === 0) reopenCapture = true;
   detector.shortBlips = 0;
+  detector.quietSpeech = 0;
   levelPeak = 0;
   levelSince = Date.now();
   return peak;
@@ -417,7 +422,7 @@ function takeBatch(chunk) {
   const startMs = sentSamples / 24;
   sentSamples += samples.length;
   const wasSpeaking = detector.speaking;
-  const { audio, turn, tentative, resumed } = splitter.push(samples, startMs);
+  const { audio, turn, tentative, resumed } = splitter.push(samples, startMs, speechDetector?.push(samples));
   takeAudio(audio);
   if (detector.speaking) lastSpeechAt = Date.now();
   if ((detector.speaking || turn) && detector.lastVoiced) lastVoiceAt = Date.now();
@@ -643,13 +648,22 @@ function logFfmpeg(line, name) {
 // 收麥克風用原生小幫手（bin/mic-capture.swift，AVAudioEngine）：ffmpeg 的 avfoundation 會掉約一成聲音
 // （10/25 實測 20 秒只交出 17.9 秒，小幫手 20.0 秒），講話中間少一截、句尾變「……」。
 // 下載的 .app（app/package.sh 打的）帶著編好、簽好章的小幫手，放在原始檔旁邊，直接用；
-// 用 install.sh 裝的第一次用 swiftc 編到 <狀態資料夾>/bin/mic-capture（原始檔改了會重編）。沒有 swiftc、編不過或開不起來就照舊用 ffmpeg。
+// 用 install.sh 裝的第一次用 swiftc 編到 <狀態資料夾>/bin/mic-capture（原始檔改了會重編）。沒有 swiftc、編不過就用 ffmpeg。
+// 每次開麥克風都先用小幫手。小幫手沒交出聲音就結束（麥克風裝置正在換、這一刻開不起來）就重開再試，
+// 連續 NATIVE_DRY_LIMIT 次都這樣，這一次才用 ffmpeg 收；下一次開麥克風又先用小幫手。
 const MIC_HELPER_SRC = join(import.meta.dirname, 'mic-capture.swift');
 const MIC_HELPER_BUNDLED = join(import.meta.dirname, 'mic-capture');
 const MIC_HELPER = join(STATE_DIR, 'bin', 'mic-capture');
-let micHelperBroken = false; // 這次執行開不起來過：之後都用 ffmpeg
+const NATIVE_DRY_LIMIT = 3;
+let micHelperMissing = false; // 小幫手編不起來：這次執行沒有原生收音
+let nativeDry = 0; // 小幫手連續幾次沒交出聲音就結束
 function micHelper() {
-  if (micHelperBroken || process.env.VOICE_DICTATION_FFMPEG_CAPTURE) return null;
+  if (micHelperMissing || process.env.VOICE_DICTATION_FFMPEG_CAPTURE) return null;
+  if (nativeDry >= NATIVE_DRY_LIMIT) {
+    log(`原生收音連續 ${nativeDry} 次沒交出聲音，這一次用 ffmpeg 收`);
+    nativeDry = 0;
+    return null;
+  }
   if (existsSync(MIC_HELPER_BUNDLED)) return MIC_HELPER_BUNDLED;
   try {
     if (existsSync(MIC_HELPER) && statSync(MIC_HELPER).mtimeMs >= statSync(MIC_HELPER_SRC).mtimeMs) return MIC_HELPER;
@@ -661,9 +675,16 @@ function micHelper() {
     return MIC_HELPER;
   } catch (err) {
     log(`原生收音小幫手編不起來，改用 ffmpeg：${err.message.split('\n')[0]}`);
-    micHelperBroken = true;
+    micHelperMissing = true;
     return null;
   }
+}
+
+// 小幫手沒交出聲音就結束：記一次，重開的間隔從 0.3 秒起每次加倍
+function nativeEndedDry(detail) {
+  nativeDry += 1;
+  log(`原生收音沒交出聲音就結束（連續第 ${nativeDry} 次）：${detail}`);
+  captureRetryAt = Date.now() + 300 * 2 ** (nativeDry - 1);
 }
 
 function startCapture() {
@@ -675,6 +696,7 @@ function startCapture() {
   // 尖峰門檻用底噪的 9 倍（core/turns.mjs 的 peakOverNoise）：風扇聲裡正常講話才聽得到
   splitter = new TurnSplitter({ tentativeMs: config.engine === 'openai' ? config.speed.earlyTranscribeMs : 0, peakOverNoise: MAC_PEAK_OVER_NOISE });
   detector = splitter.detector;
+  speechDetector?.reset();
   carry = Buffer.alloc(0);
   const input = inputFile ? ['-re', '-i', inputFile] : ['-f', 'avfoundation', '-i', ':default'];
   const child = helper ? spawn(helper, [], { stdio: ['ignore', 'pipe', 'pipe'] }) : spawn(findFfmpeg(), [
@@ -693,6 +715,7 @@ function startCapture() {
   child.stdout.on('data', (data) => {
     if (ffmpeg !== child) return;
     gotAudio = true;
+    if (helper) nativeDry = 0;
     lastAudioAt = Date.now();
     receivedBytes += data.length;
     carry = carry.length ? Buffer.concat([carry, data]) : data;
@@ -708,26 +731,16 @@ function startCapture() {
     finishTurn();
     if (inputFile) return;
     const detail = errText.trim().split('\n').at(-1) || `${name}結束（${code}）`;
-    // 小幫手：麥克風裝置換了會自己結束（code 0），馬上重開；一點聲音都沒交出來就是開不起來，改用 ffmpeg
+    // 小幫手：麥克風裝置換了會自己結束（code 0），馬上重開；一點聲音都沒交出來就結束的，隔久一點再開（micHelper 照次數決定用哪個收）
     if (helper && gotAudio && code === 0) { captureRetryAt = Date.now() + 300; return; }
-    if (helper && !gotAudio) {
-      log(`原生收音開不起來，改用 ffmpeg：${detail}`);
-      micHelperBroken = true;
-      captureRetryAt = Date.now() + 300;
-      return;
-    }
+    if (helper && !gotAudio) { nativeEndedDry(detail); return; }
     setError(gotAudio ? `麥克風中斷：${detail}` : `麥克風開不起來：${detail}`);
     captureRetryAt = Date.now() + 10_000;
   });
   child.on('error', (err) => {
     if (ffmpeg !== child) return;
     ffmpeg = null;
-    if (helper) {
-      log(`原生收音開不起來，改用 ffmpeg：${err.message}`);
-      micHelperBroken = true;
-      captureRetryAt = Date.now() + 300;
-      return;
-    }
+    if (helper) { nativeEndedDry(err.message); return; }
     setError(`ffmpeg 開不起來：${err.message}（brew install ffmpeg）`);
     captureRetryAt = Date.now() + 30_000;
   });
@@ -1400,6 +1413,8 @@ async function main() {
   process.on('SIGINT', () => shutdown(0));
   process.on('exit', releaseLock);
   setState('standby');
+  speechDetector = createSpeechDetector({ model: join(STATE_DIR, 'models', 'vad', SPEECH_MODEL), log });
+  if (speechDetector) log('斷句：開口看音量，講話中也用語音偵測（Silero VAD），小聲下來不會被切掉');
   startEngine();
   setInterval(() => { segmenter.check(); updateWorking(); }, SEGMENT_CHECK_MS);
 
