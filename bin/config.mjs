@@ -52,7 +52,8 @@
 //   },
 //   "voiceprint": {                    // 只聽我的聲音：本機聲紋（sherpa-onnx CAM++），不像你的句子不轉寫、不貼（選單可以切）
 //     "enabled": false,                // 第一次開會從你接下來講的 10 秒錄樣本（照常轉寫）；選單「重錄我的聲紋」重來
-//     "threshold": 0.3,                // 跟你的聲紋相似度低於這個就不要（實測別人最高 0.27）
+//     "threshold": 0.4,                // 跟你的聲紋相似度低於這個就不要。Mac 實錄：你聽寫的長句 0.59～0.90；
+//                                      // 家裡、店裡放行的長句裡 0.30～0.40 的都是別人的聲音、電視、雜音（52 句別人的長句有 34 句在這一段）
 //     "minSeconds": 1.5,               // 比這短的句子另外用 shortThreshold
 //     "shortThreshold": 0.4            // 短句的門檻（咖啡店實測：你的短句 0.75 以上，別人的短句、雜音 0.20～0.31）
 //   },
@@ -122,7 +123,7 @@ export function defaults() {
     commands: true,
     jev: { apiKey: '', apiKeyFile: '', apiKeyCommand: '', model: 'jev-latest' },
     speed: { earlyTranscribeMs: 400, draft: true, live: true, pasteAfterMs: 1200, hedge: 2, preview: true, bubble: true, warm: true },
-    voiceprint: { enabled: false, threshold: 0.3, minSeconds: 1.5, shortThreshold: 0.4 },
+    voiceprint: { enabled: false, threshold: 0.4, minSeconds: 1.5, shortThreshold: 0.4 },
     debug: { saveAudio: false },
   };
 }

@@ -534,8 +534,8 @@ function speechStarted() {
 const PREVIEW_STEP_BYTES = 24000; // 0.5 秒（24 kHz、16-bit）
 const LIVE_MIN_BYTES = 48000; // 講滿 1 秒才開始打：別人短短一聲（Yeah、Okay）、雜音不會先打進框
 const LIVE_MAX_CHECK_BYTES = 288000; // 講了 6 秒聲紋還不夠像你：這句不再比，講完照草稿寫
-// 聲紋要這麼像你才邊講邊打。放行的門檻是 0.3，但 11/04 實測轉出來是空的雜音就在 0.31～0.37、你講的 0.43～0.83；
-// 沒到就只是先不打，這句講完照樣寫
+// 聲紋要這麼像你才邊講邊打：講到一半的聲音比整句短、分數比較飄，比整句放行的門檻（設定 voiceprint.threshold，0.4）再高一點。
+// 11/04 實測轉出來是空的雜音在 0.31～0.37、你講的 0.43～0.83；沒到就只是先不打，這句講完照樣寫
 const LIVE_MIN_SCORE = 0.42;
 let currentTurn = 0; // 第幾句（開口一次加一）
 let turnAudio = []; // 這句到目前的聲音
