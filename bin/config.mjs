@@ -75,7 +75,7 @@ export const STATE_DIR = process.env.VOICE_DICTATION_STATE_DIR || join(homedir()
 export const CONFIG_PATH = process.env.VOICE_DICTATION_CONFIG || join(STATE_DIR, 'config.json');
 export const DEFAULT_MODEL = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 export const ENGINES = ['local', 'openai', 'account', 'parallelsandbox'];
-export const AI_PROVIDERS = ['openai', 'deepseek', 'claude', 'account'];
+export const AI_PROVIDERS = ['openai', 'deepseek', 'claude', 'chatgpt', 'account'];
 export const ACCOUNT_STATE = join(STATE_DIR, 'account.json');
 export const OWN_KEYS = join(STATE_DIR, OWN_KEYS_FILE); // 選單存了哪幾家的 key（不是秘密，key 在鑰匙圈）
 const KEY_VARS = { openai: 'OPENAI_API_KEY', deepseek: 'DEEPSEEK_API_KEY', claude: 'ANTHROPIC_API_KEY' };
@@ -164,6 +164,19 @@ export function parallelPreviewSignInToken() {
   return '';
 }
 
+// ChatGPT 訂閱：借用 Codex（ChatGPT App 裡的 Codex 或 codex 指令）用 ChatGPT 登入存下的 token：$CODEX_HOME/auth.json，預設 ~/.codex。
+// 這裡只讀不換新：換新會讓 Codex 手上那份失效，過期了由 Codex 下次用到時自己換，換好這裡下一次就讀到。
+export function chatgptSignInToken() {
+  try {
+    const auth = JSON.parse(readFileSync(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json'), 'utf8'));
+    const token = auth.auth_mode === 'chatgpt' ? auth.tokens?.access_token ?? '' : '';
+    const { exp = 0 } = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8') || '{}');
+    return exp * 1000 > Date.now() + 60_000 ? token : '';
+  } catch {
+    return '';
+  }
+}
+
 // key 放在別的檔案：整個檔案就是 key，或是 .env 裡的 OPENAI_API_KEY=（DeepSeek、Claude 是各自的變數名）
 function keyFromFile(file, name = 'OPENAI_API_KEY') {
   if (!file) return '';
@@ -236,9 +249,11 @@ export function aiAvailable(config, provider = config.ai.provider) {
   return provider === 'account' ? !!signedInAccount(config) : !!aiKey(config, provider);
 }
 
-// AI 整理用哪把 key：選單存的（鑰匙圈）→ 設定檔 keys → keyFiles → keyCommands → 環境變數；OpenAI 沿用轉寫的 key（JarvisVoice 帳號不用 key）
+// AI 整理用哪把 key：選單存的（鑰匙圈）→ 設定檔 keys → keyFiles → keyCommands → 環境變數；OpenAI 沿用轉寫的 key
+// （JarvisVoice 帳號不用 key；ChatGPT 訂閱用 Codex 的 ChatGPT 登入）
 export function aiKey(config, provider = config.ai.provider) {
   if (provider === 'account') return '';
+  if (provider === 'chatgpt') return chatgptSignInToken();
   const ai = config.ai;
   return config.ownKeys?.[provider] || ai.keys?.[provider] || keyFromFile(ai.keyFiles?.[provider], KEY_VARS[provider]) || keyFromCommand(ai.keyCommands?.[provider])
     || process.env[KEY_VARS[provider]] || (provider === 'openai' ? config.openai.apiKey : '') || '';

@@ -16,6 +16,7 @@ const envUrls = () => Object.fromEntries(Object.entries({
   openai: process.env.VOICE_DICTATION_OPENAI_CHAT_URL,
   deepseek: process.env.VOICE_DICTATION_DEEPSEEK_URL,
   claude: process.env.VOICE_DICTATION_ANTHROPIC_URL,
+  chatgpt: process.env.VOICE_DICTATION_CHATGPT_URL,
   jev: process.env.VOICE_DICTATION_JEV_URL,
 }).filter(([, v]) => v));
 
@@ -36,6 +37,7 @@ export function service({ provider = 'openai', model, apiKey, timeoutMs, jevKey,
 
 function check(provider, apiKey, what) {
   if (!PROVIDERS.includes(provider)) throw new Error(`ai.provider 只能是 ${PROVIDERS.join('、')}`);
+  if (!apiKey && provider === 'chatgpt') throw new Error(`${what}還沒用 ChatGPT 登入 Codex（或登入過期，打開 Codex 一次就會換新）`);
   if (!apiKey && provider !== 'account') throw new Error(`${what}沒有 ${PROVIDER_NAMES[provider]} API key`);
 }
 

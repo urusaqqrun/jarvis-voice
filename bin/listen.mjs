@@ -196,9 +196,10 @@ function announceSettings() {
     account: { loggedIn: !!account, email: account?.email ?? '' },
     voiceprint: { enabled: !!config.voiceprint.enabled, ready: !!voiceprint, enrolled: !!voiceprint?.enrolled() },
     // 各家有沒有 key（哪裡設的都算）：選單選了沒有 key 的那家，直接開「設定自己的 key…」的對話框
-    keys: { openai: !!aiKey(config, 'openai'), deepseek: !!aiKey(config, 'deepseek'), claude: !!aiKey(config, 'claude'), jev: !!config.jev.apiKey },
+    keys: { openai: !!aiKey(config, 'openai'), deepseek: !!aiKey(config, 'deepseek'), claude: !!aiKey(config, 'claude'), chatgpt: !!aiKey(config, 'chatgpt'), jev: !!config.jev.apiKey },
   });
-  const missing = provider === 'account' ? '，但還沒登入 JarvisVoice，先不整理' : '，但沒有 key，先不整理';
+  const missing = provider === 'account' ? '，但還沒登入 JarvisVoice，先不整理'
+    : provider === 'chatgpt' ? '，但 Codex 還沒用 ChatGPT 登入（或登入過期），先不整理' : '，但沒有 key，先不整理';
   log(`AI 整理：${config.ai.enabled ? `${PROVIDER_NAMES[provider]}（${model}）${aiReady() ? '' : missing}` : '關'}；`
     + `自動找輸入框：${config.autoFocus ? '開' : '關'}；指令模式：${config.commands ? (aiReady() ? '開' : '開，但要先開 AI 整理') : '關'}；`
     + `第三層決策：${deciderName || '沒有（照規則）'}`);

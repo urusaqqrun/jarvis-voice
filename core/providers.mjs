@@ -3,11 +3,12 @@
 
 import { hedge } from './hedge.mjs';
 
-export const PROVIDERS = ['openai', 'deepseek', 'claude'];
-export const DEFAULT_MODELS = { openai: 'gpt-6-luna', deepseek: 'deepseek-flash', claude: 'claude-haiku-5-5' };
-export const PROVIDER_NAMES = { openai: 'OpenAI', deepseek: 'DeepSeek', claude: 'Claude' };
+export const PROVIDERS = ['openai', 'deepseek', 'claude', 'chatgpt'];
+export const DEFAULT_MODELS = { openai: 'gpt-6-luna', deepseek: 'deepseek-flash', claude: 'claude-haiku-5-5', chatgpt: 'gpt-6-luna' };
+export const PROVIDER_NAMES = { openai: 'OpenAI', deepseek: 'DeepSeek', claude: 'Claude', chatgpt: 'ChatGPT' };
 export const DEFAULT_URLS = {
   openai: 'https://api.openai.com/v1/chat/completions',
+  chatgpt: 'https://chatgpt.com/backend-api/codex/responses',
   deepseek: 'https://api.deepseek.com/chat/completions',
   claude: 'https://api.anthropic.com/v1/messages',
   jev: 'https://api.typesafe.ai/v1/systemone',
@@ -65,6 +66,53 @@ async function callClaude({ apiKey, model, system, user, signal, url }) {
   return body.content?.find((part) => part.type === 'text')?.text ?? '';
 }
 
+// ChatGPT 訂閱：apiKey 是 ChatGPT 登入的 access token（Codex 登入存的那份），帳號 id 在 token 裡。
+// 這個端點只收串流（stream）、不存對話（store: false）；JSON 模式要求輸入訊息裡有「json」，所以系統提示放進 developer 訊息
+function chatgptAccountId(token) {
+  try {
+    const payload = JSON.parse(globalThis.atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return payload['https://api.openai.com/auth']?.chatgpt_account_id ?? '';
+  } catch {
+    return '';
+  }
+}
+
+async function callChatGPT({ apiKey, model, system, user, schema = null, signal, url }) {
+  const message = (role, text) => ({ type: 'message', role, content: [{ type: 'input_text', text }] });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'chatgpt-account-id': chatgptAccountId(apiKey),
+      'OpenAI-Beta': 'responses=experimental',
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      model,
+      input: [message('developer', system), message('user', user)],
+      text: { format: schema ? { type: 'json_schema', name: 'result', strict: true, schema } : { type: 'json_object' } },
+      reasoning: { effort: 'low' },
+      tools: [],
+      store: false,
+      stream: true,
+    }),
+    signal,
+  });
+  if (!res.ok) throw new Error(errorMessage('ChatGPT', res.status, await res.text().catch(() => '')));
+  let text = '';
+  for (const line of (await res.text()).split('\n')) {
+    if (!line.startsWith('data: ')) continue;
+    let event;
+    try { event = JSON.parse(line.slice(6)); } catch { continue; }
+    if (event.type === 'response.output_text.delta') text += event.delta ?? '';
+    if (event.type === 'error' || event.type === 'response.failed') {
+      const detail = event.error?.message ?? event.response?.error?.message ?? line.slice(6, 166);
+      throw new Error(`ChatGPT AI 編輯失敗：${detail}`);
+    }
+  }
+  return text;
+}
 
 async function askJev({ apiKey, model = 'jev-latest', state, questions, timeoutMs = 4000, url }) {
   const res = await fetch(url, {
@@ -80,7 +128,7 @@ async function askJev({ apiKey, model = 'jev-latest', state, questions, timeoutM
   return (await res.json()).answers ?? {};
 }
 
-// 自己的 key 的服務：{ complete, jev }。provider 是 openai／deepseek／claude；沒有 jevKey 就沒有 jev（決策改問 complete）
+// 自己的 key 的服務：{ complete, jev }。provider 是 openai／deepseek／claude／chatgpt（apiKey 是 ChatGPT 登入的 token）；沒有 jevKey 就沒有 jev（決策改問 complete）
 // hedge：complete 同時送幾份、誰先回用誰（core/hedge.mjs），預設 1 份
 export function ownKeyService({ provider = 'openai', model = '', apiKey = '', jevKey = '', jevModel = 'jev-latest', timeoutMs = 6000, urls = {}, hedge: copies = 1 } = {}) {
   if (!PROVIDERS.includes(provider)) throw new Error(`ai.provider 只能是 ${PROVIDERS.join('、')}`);
@@ -89,6 +137,7 @@ export function ownKeyService({ provider = 'openai', model = '', apiKey = '', je
   const once = async ({ system, user, schema = null, timeoutMs: t = timeoutMs, signal: cancel }) => {
     const signal = cancel ? AbortSignal.any([cancel, AbortSignal.timeout(t)]) : AbortSignal.timeout(t);
     if (provider === 'claude') return callClaude({ apiKey, model: chosen, system, user, signal, url: u.claude });
+    if (provider === 'chatgpt') return callChatGPT({ apiKey, model: chosen, system, user, schema, signal, url: u.chatgpt });
     return callChat({ provider, apiKey, model: chosen, system, user, schema, signal, url: u[provider] });
   };
   return {

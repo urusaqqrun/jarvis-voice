@@ -33,7 +33,7 @@ const ENGINE_ITEMS = {
   parallelsandbox: t('平行驗收', 'ParallelPreview'),
 };
 const GUIDE_URL = 'https://github.com/urusaqqrun/jarvis-voice#readme';
-const AI_NAMES = { openai: 'OpenAI', deepseek: 'DeepSeek', claude: 'Claude', account: t('JarvisVoice 帳號', 'JarvisVoice account') };
+const AI_NAMES = { openai: 'OpenAI', deepseek: 'DeepSeek', claude: 'Claude', chatgpt: t('ChatGPT 訂閱', 'ChatGPT subscription'), account: t('JarvisVoice 帳號', 'JarvisVoice account') };
 // 「設定自己的 key…」可以設定的幾家：用在哪、去哪裡建立、key 長什麼樣（id 跟 bin/own-keys.mjs 一樣）
 const KEY_PROVIDERS = {
   openai: {
@@ -355,7 +355,8 @@ function refreshSettings() {
   if (!aiMenuItem || !accountItem || !keysItem || !voiceprintItem) return;
   const { ai } = settings;
   const signedOut = t('（未登入）', ' (not signed in)');
-  const missing = ai.provider === 'account' ? signedOut : t('（沒有 key）', ' (no key)');
+  const missing = ai.provider === 'account' ? signedOut
+    : ai.provider === 'chatgpt' ? t('（Codex 沒用 ChatGPT 登入）', ' (Codex isn’t signed in with ChatGPT)') : t('（沒有 key）', ' (no key)');
   aiMenuItem.setTitle(`${t('AI 整理：', 'AI cleanup: ')}${ai.enabled ? `${AI_NAMES[ai.provider]}${ai.ready ? '' : missing}` : t('關', 'Off')}`);
   const engine = settings.engine;
   engineMenuItem.setTitle(`${t('轉寫：', 'Transcription: ')}${ENGINE_NAMES[engine] ?? engine}${engine === 'account' && !settings.account.loggedIn ? signedOut : ''}`);
@@ -1419,6 +1420,7 @@ ObjC.registerSubclass({
     'aiOff:': { types: ['void', ['id']], implementation() { chooseAi(''); } },
     'aiOpenai:': { types: ['void', ['id']], implementation() { chooseAi('openai'); } },
     'aiDeepseek:': { types: ['void', ['id']], implementation() { chooseAi('deepseek'); } },
+    'aiChatgpt:': { types: ['void', ['id']], implementation() { chooseAi('chatgpt'); } },
     'aiClaude:': { types: ['void', ['id']], implementation() { chooseAi('claude'); } },
     'aiAccount:': { types: ['void', ['id']], implementation() { chooseAi('account'); } },
     'engineLocal:': { types: ['void', ['id']], implementation() { chooseEngine('local'); } },
@@ -1510,7 +1512,8 @@ function startUI() {
   aiMenu.addItem(aiOffItem);
   aiMenu.addItem($.NSMenuItem.separatorItem);
   for (const [provider, name] of Object.entries(AI_NAMES)) {
-    const title = provider === 'account' ? t('JarvisVoice 帳號（用點數，不用 key）', 'JarvisVoice account (uses credits, no key)') : name;
+    const title = provider === 'account' ? t('JarvisVoice 帳號（用點數，不用 key）', 'JarvisVoice account (uses credits, no key)')
+      : provider === 'chatgpt' ? t('ChatGPT 訂閱（用 Codex 的 ChatGPT 登入，不用 key）', 'ChatGPT subscription (uses your Codex ChatGPT sign-in, no key)') : name;
     aiItems[provider] = menuItem(title, `ai${provider[0].toUpperCase()}${provider.slice(1)}:`);
     aiMenu.addItem(aiItems[provider]);
   }
