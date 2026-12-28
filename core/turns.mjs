@@ -7,9 +7,10 @@
 // 底噪＝這段時間第 10 百分位的音量。聽過沒人講話時的聲音（還沒開口、沒到開口門檻的一批）就量得到；一開錄就一直有聲音、
 // 分不出是人聲還是環境時，聽滿 1 秒才把聽到的當底噪，之前當作沒有底噪，只用固定門檻。
 // 尖峰也算：短促的子音 RMS 不高、尖峰高，尖峰到門檻的 5 倍（沒有底噪時是 0.055）就算有人聲。
-// 開口要聲音真的有 120 ms：批裡每 10 ms 一格看過門檻的從哪一格到哪一格，跨批接著算。敲桌子、放杯子、點滑鼠的一聲多半不到 100 ms，
-// 剛好跨在兩批中間時兩批都過門檻，照批數算會變成 200 ms、整段沒有人講話的聲音被送去轉寫（轉寫模型聽不到話，會把提示裡的字當成講的話回來）。
-// 最短的一個字（對、好、嗯）正常音量約 180～280 ms，小聲講約 100～200 ms。
+// 開口要聲音撐得住 120 ms：每 10 ms 一格，跟這一聲自己最大的那格比，掉不到 20 dB（十分之一）的算還撐著，從第一格到最後一格。
+// 敲桌子、放杯子、點滑鼠一下就掉下去（使用者實錄敲桌子 80 ms），講話的母音撐得住（對、好、嗯這種一個字，正常音量約 180～280 ms，小聲約 100～200 ms）。
+// 不能照批數算：80 ms 剛好跨在兩批中間時，兩批都過門檻。也不能只看過不過門檻：敲得大聲時尾音也過門檻，越大聲越長。
+// 沒有人講話的聲音送去轉寫，模型會把提示裡的字當成講的話回來。只看最近 300 ms：碰一大聲之後接著講話，不會因為比那一聲小就一直不算。
 // peakOverNoise（選項）：還沒開口時的尖峰門檻改成「底噪的這麼多倍」（不低於 0.055）。預設照上面（底噪 × 3 × 5＝15 倍）；
 // Mac 的內建麥克風在風扇聲裡底噪約 0.009，15 倍是 0.14，比人正常講話的尖峰（0.10～0.18）還高，整句聽不到，Mac 用 9 倍
 // （同時量到沒人講話時的尖峰最大約底噪的 7.5 倍）。
@@ -23,13 +24,14 @@ const START_OVER_NOISE = 3;
 const CONTINUE_OVER_NOISE = 2;
 const FRAME = 240; // 10 ms
 const START_MS = 120;
+const HOLD_RATIO = 0.1; // 掉不到 20 dB
+const HOLD_WINDOW_MS = 300;
 const END_SILENCE_MS = 850;
 const FINISH_MIN_MS = 100;
 
-// 一批裡過門檻的聲音從第幾 ms 到第幾 ms（整批的 RMS 過門檻，就一定有一格過）
-function loudSpan(samples, level, peak) {
-  let from = -1;
-  let to = 0;
+// 一批裡過門檻的那幾格（整批的 RMS 過門檻，就一定有一格過）
+function loudFrames(samples, startMs, level, peak) {
+  const frames = [];
   for (let start = 0; start < samples.length; start += FRAME) {
     const end = Math.min(start + FRAME, samples.length);
     let sum = 0;
@@ -39,11 +41,10 @@ function loudSpan(samples, level, peak) {
       sum += value * value;
       if (value > top) top = value;
     }
-    if (Math.sqrt(sum / (end - start)) < level && top < peak) continue;
-    if (from < 0) from = start / 24;
-    to = end / 24;
+    const rms = Math.sqrt(sum / (end - start));
+    if (rms >= level || top >= peak) frames.push({ from: startMs + start / 24, to: startMs + end / 24, level: rms });
   }
-  return [Math.max(0, from), to];
+  return frames;
 }
 
 export class AudioTurnDetector {
@@ -52,8 +53,7 @@ export class AudioTurnDetector {
   }
 
   candidateStart = null;
-  soundFrom = 0; // 還沒開口時，這一段過門檻的聲音從哪一刻到哪一刻（10 ms 一格）
-  soundTo = 0;
+  sound = []; // 還沒開口時，最近 300 ms 過門檻的那幾格：{ from, to, level }
   silenceMs = 0;
   activeStart = null;
   lastVoiceEnd = 0;
@@ -67,7 +67,12 @@ export class AudioTurnDetector {
   get speaking() { return this.activeStart !== null; }
   // 有聲音了但還不到 120 ms，還不知道是開口還是雜音
   get starting() { return this.activeStart === null && this.candidateStart !== null; }
-  get soundMs() { return this.soundTo - this.soundFrom; }
+  // 這一聲撐了多久
+  get soundMs() {
+    const top = Math.max(0, ...this.sound.map((frame) => frame.level));
+    const held = this.sound.filter((frame) => frame.level >= top * HOLD_RATIO);
+    return held.length ? held.at(-1).to - held[0].from : 0;
+  }
   // 正在講的這句從哪裡開始；沒在講是 null
   get currentStartMs() { return this.activeStart; }
 
@@ -114,12 +119,8 @@ export class AudioTurnDetector {
       this.silenceMs = 0;
       this.lastVoiceEnd = startMs + durationMs;
       if (this.activeStart !== null) return null;
-      const [from, to] = loudSpan(samples, threshold, peakThreshold);
-      if (this.candidateStart === null) {
-        this.candidateStart = startMs;
-        this.soundFrom = startMs + from;
-      }
-      this.soundTo = startMs + to;
+      if (this.candidateStart === null) this.candidateStart = startMs;
+      this.sound = [...this.sound, ...loudFrames(samples, startMs, threshold, peakThreshold)].filter((frame) => frame.from >= startMs + durationMs - HOLD_WINDOW_MS);
       if (this.soundMs >= START_MS) this.activeStart = this.candidateStart;
       return null;
     }
@@ -149,6 +150,7 @@ export class AudioTurnDetector {
   dropCandidate() {
     if (this.candidateStart !== null) this.shortBlips += 1;
     this.candidateStart = null;
+    this.sound = [];
   }
 
   // 底噪量不到（還沒聽過沒人講話時的聲音、也還不到 1 秒）是 0，只用固定門檻
@@ -161,6 +163,7 @@ export class AudioTurnDetector {
   takeTurn() {
     const turn = { startMs: this.activeStart, endMs: this.lastVoiceEnd };
     this.candidateStart = null;
+    this.sound = [];
     this.silenceMs = 0;
     this.activeStart = null;
     this.lastVoiceEnd = 0;

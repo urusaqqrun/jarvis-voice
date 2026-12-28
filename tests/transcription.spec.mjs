@@ -110,12 +110,19 @@ const heard = (samples, phaseMs) => {
     const { turn } = s.push(samples.slice(at, at + 2400), ms);
     if (turn) turns.push(turn);
   }
-  return { turns, blips: s.detector.shortBlips };
+  return { turns };
 };
 
-test('斷句：敲桌子的一聲（80 ms）不管落在哪兩批中間都不算一句', () => {
-  const knock = sound([1500, 0.0014], [80, 0.08], [1500, 0.0014]);
-  for (let phase = 0; phase < 100; phase += 10) assert.deepEqual(heard(knock, phase), { turns: [], blips: 1 }, `起點差 ${phase} ms`);
+test('斷句：敲桌子的一聲不管多大聲、落在哪兩批中間都不算一句', () => {
+  for (const loud of [0.05, 0.1, 0.2, 0.5]) {
+    const knock = sound([1500, 0.0014], [40, loud], [40, loud * 0.3], [100, loud * 0.07], [1500, 0.0014]);
+    for (let phase = 0; phase < 100; phase += 10) assert.deepEqual(heard(knock, phase).turns, [], `音量 ${loud}、起點差 ${phase} ms`);
+  }
+});
+
+test('斷句：碰一大聲之後接著小聲講話，照樣算一句', () => {
+  const both = sound([1500, 0.0014], [60, 0.6], [900, 0.03], [1500, 0.0014]);
+  for (let phase = 0; phase < 100; phase += 10) assert.equal(heard(both, phase).turns.length, 1, `起點差 ${phase} ms`);
 });
 
 test('斷句：只講一個字（160 ms）不管落在哪一批都算一句', () => {
