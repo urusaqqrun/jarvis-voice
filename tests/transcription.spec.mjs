@@ -89,7 +89,7 @@ test('斷句：手機麥克風底噪很高時，門檻跟著底噪走，第一�
 
 test('斷句：安靜的地方尖峰夠高也算人聲（短促的子音）；截圖分界不帶走不到門檻的尾巴', () => {
   const d = new core.AudioTurnDetector();
-  const spiky = () => { const s = new Int16Array(2400); s[1200] = 0.3 * 32767; return s; }; // RMS 0.006，尖峰 0.3
+  const spiky = () => { const s = new Int16Array(2400); s[600] = s[1800] = 0.3 * 32767; return s; }; // RMS 0.009，尖峰 0.3
   d.push(spiky(), 0);
   d.push(spiky(), 100);
   assert.equal(d.speaking, true);
@@ -101,10 +101,32 @@ test('斷句：安靜的地方尖峰夠高也算人聲（短促的子音）；�
   assert.deepEqual(d.finish(), { startMs: 1050, endMs: 1250 });
 });
 
+// 一條聲音：每一段 [幾 ms, 音量]，90 Hz；從任何一刻開始切批都要一樣
+const sound = (...parts) => Int16Array.from(parts.flatMap(([ms, level]) => Array.from({ length: ms * 24 }, (_, i) => Math.round(Math.sin((i * 2 * Math.PI * 90) / 24000) * level * Math.SQRT2 * 32767))));
+const heard = (samples, phaseMs) => {
+  const s = new core.TurnSplitter();
+  const turns = [];
+  for (let at = phaseMs * 24, ms = 0; at + 2400 <= samples.length; at += 2400, ms += 100) {
+    const { turn } = s.push(samples.slice(at, at + 2400), ms);
+    if (turn) turns.push(turn);
+  }
+  return { turns, blips: s.detector.shortBlips };
+};
+
+test('斷句：敲桌子的一聲（80 ms）不管落在哪兩批中間都不算一句', () => {
+  const knock = sound([1500, 0.0014], [80, 0.08], [1500, 0.0014]);
+  for (let phase = 0; phase < 100; phase += 10) assert.deepEqual(heard(knock, phase), { turns: [], blips: 1 }, `起點差 ${phase} ms`);
+});
+
+test('斷句：只講一個字（160 ms）不管落在哪一批都算一句', () => {
+  const word = sound([1500, 0.0014], [160, 0.05], [1500, 0.0014]);
+  for (let phase = 0; phase < 100; phase += 10) assert.equal(heard(word, phase).turns.length, 1, `起點差 ${phase} ms`);
+});
+
 test('TurnSplitter：開口前 0.4 秒一起送，沒講話的聲音不送', () => {
   const s = new core.TurnSplitter();
   for (let n = 0; n < 6; n += 1) assert.equal(s.push(batch(0), n * 100).audio.length, 0);
-  assert.equal(s.push(batch(0.08), 600).audio.length, 0); // 還不到 180 ms，先留著
+  assert.equal(s.push(batch(0.08), 600).audio.length, 0); // 還不到 120 ms，先留著
   const started = s.push(batch(0.08), 700);
   assert.equal(s.speaking, true);
   assert.equal(started.audio.length, 5); // 4 批預錄（含剛才那批）＋這批
@@ -227,7 +249,7 @@ test('斷句：開麥克風後安靜一下就開口、一直講：底噪已經�
   assert.ok(d.noiseLevel() < 0.002, `底噪 ${d.noiseLevel().toFixed(4)}`);
 });
 
-test('斷句：有聲音但還不到 180 ms 時是 starting（還不知道是開口還是雜音）', () => {
+test('斷句：有聲音但還不到 120 ms 時是 starting（還不知道是開口還是雜音）', () => {
   const d = new core.AudioTurnDetector();
   d.push(new Int16Array(2400), 0);
   assert.equal(d.starting, false);

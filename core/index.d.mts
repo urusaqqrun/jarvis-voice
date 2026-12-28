@@ -130,7 +130,7 @@ export function createVocabAuto(input: { log?: (m: string) => void; store: Vocab
 export interface AudioTurn { startMs: number; endMs: number }
 export class AudioTurnDetector {
   readonly speaking: boolean;
-  /** 有聲音了但還不到 180 ms，還不知道是開口還是雜音 */
+  /** 有聲音了但還不到 120 ms，還不知道是開口還是雜音 */
   readonly starting: boolean;
   readonly currentStartMs: number | null;
   silenceMs: number;

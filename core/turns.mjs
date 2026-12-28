@@ -7,6 +7,9 @@
 // 底噪＝這段時間第 10 百分位的音量。聽過沒人講話時的聲音（還沒開口、沒到開口門檻的一批）就量得到；一開錄就一直有聲音、
 // 分不出是人聲還是環境時，聽滿 1 秒才把聽到的當底噪，之前當作沒有底噪，只用固定門檻。
 // 尖峰也算：短促的子音 RMS 不高、尖峰高，尖峰到門檻的 5 倍（沒有底噪時是 0.055）就算有人聲。
+// 開口要聲音真的有 120 ms：批裡每 10 ms 一格看過門檻的從哪一格到哪一格，跨批接著算。敲桌子、放杯子、點滑鼠的一聲多半不到 100 ms，
+// 剛好跨在兩批中間時兩批都過門檻，照批數算會變成 200 ms、整段沒有人講話的聲音被送去轉寫（轉寫模型聽不到話，會把提示裡的字當成講的話回來）。
+// 最短的一個字（對、好、嗯）正常音量約 180～280 ms，小聲講約 100～200 ms。
 // peakOverNoise（選項）：還沒開口時的尖峰門檻改成「底噪的這麼多倍」（不低於 0.055）。預設照上面（底噪 × 3 × 5＝15 倍）；
 // Mac 的內建麥克風在風扇聲裡底噪約 0.009，15 倍是 0.14，比人正常講話的尖峰（0.10～0.18）還高，整句聽不到，Mac 用 9 倍
 // （同時量到沒人講話時的尖峰最大約底噪的 7.5 倍）。
@@ -18,9 +21,30 @@ const MIN_LEVEL = 0.011;
 const PEAK_OVER_LEVEL = 5;
 const START_OVER_NOISE = 3;
 const CONTINUE_OVER_NOISE = 2;
-const START_MS = 180;
+const FRAME = 240; // 10 ms
+const START_MS = 120;
 const END_SILENCE_MS = 850;
 const FINISH_MIN_MS = 100;
+
+// 一批裡過門檻的聲音從第幾 ms 到第幾 ms（整批的 RMS 過門檻，就一定有一格過）
+function loudSpan(samples, level, peak) {
+  let from = -1;
+  let to = 0;
+  for (let start = 0; start < samples.length; start += FRAME) {
+    const end = Math.min(start + FRAME, samples.length);
+    let sum = 0;
+    let top = 0;
+    for (let i = start; i < end; i += 1) {
+      const value = Math.abs(samples[i]) / 32768;
+      sum += value * value;
+      if (value > top) top = value;
+    }
+    if (Math.sqrt(sum / (end - start)) < level && top < peak) continue;
+    if (from < 0) from = start / 24;
+    to = end / 24;
+  }
+  return [Math.max(0, from), to];
+}
 
 export class AudioTurnDetector {
   constructor({ peakOverNoise = 0 } = {}) {
@@ -28,20 +52,22 @@ export class AudioTurnDetector {
   }
 
   candidateStart = null;
-  voicedMs = 0;
+  soundFrom = 0; // 還沒開口時，這一段過門檻的聲音從哪一刻到哪一刻（10 ms 一格）
+  soundTo = 0;
   silenceMs = 0;
   activeStart = null;
   lastVoiceEnd = 0;
   lastVoiced = false; // 最近一批有沒有人聲（算「停了多久」用）
   heardQuiet = false; // 聽過沒人講話時的聲音：底噪量得到了
-  shortBlips = 0; // 有聲音但不到 180 ms、沒算成一句的次數（給呼叫端記 log，自己歸零）
+  shortBlips = 0; // 有聲音但不到 120 ms、沒算成一句的次數（給呼叫端記 log，自己歸零）
   missLevel = 0; // 沒在講話時、沒算成人聲的那幾批裡最大的音量與尖峰（診斷門檻是不是太高，給呼叫端記 log，自己歸零）
   missPeak = 0;
   recentLevels = [];
 
   get speaking() { return this.activeStart !== null; }
-  // 有聲音了但還不到 180 ms，還不知道是開口還是雜音
+  // 有聲音了但還不到 120 ms，還不知道是開口還是雜音
   get starting() { return this.activeStart === null && this.candidateStart !== null; }
+  get soundMs() { return this.soundTo - this.soundFrom; }
   // 正在講的這句從哪裡開始；沒在講是 null
   get currentStartMs() { return this.activeStart; }
 
@@ -85,17 +111,20 @@ export class AudioTurnDetector {
       if (peak > this.missPeak) this.missPeak = peak;
     }
     if (voiced) {
-      if (this.candidateStart === null) this.candidateStart = startMs;
-      this.voicedMs += durationMs;
       this.silenceMs = 0;
       this.lastVoiceEnd = startMs + durationMs;
-      if (this.activeStart === null && this.voicedMs >= START_MS) this.activeStart = this.candidateStart;
+      if (this.activeStart !== null) return null;
+      const [from, to] = loudSpan(samples, threshold, peakThreshold);
+      if (this.candidateStart === null) {
+        this.candidateStart = startMs;
+        this.soundFrom = startMs + from;
+      }
+      this.soundTo = startMs + to;
+      if (this.soundMs >= START_MS) this.activeStart = this.candidateStart;
       return null;
     }
     if (this.activeStart === null) {
-      if (this.voicedMs > 0) this.shortBlips += 1;
-      this.candidateStart = null;
-      this.voicedMs = 0;
+      this.dropCandidate();
       return null;
     }
     this.silenceMs += durationMs;
@@ -105,17 +134,21 @@ export class AudioTurnDetector {
 
   // 收音停了、截圖分界：講到一半的那句（有聲音 100 ms 以上）也切出來
   finish() {
-    if (this.activeStart === null && this.candidateStart !== null && this.voicedMs >= FINISH_MIN_MS) {
+    if (this.activeStart === null && this.candidateStart !== null && this.soundMs >= FINISH_MIN_MS) {
       this.activeStart = this.candidateStart;
     }
     if (this.activeStart !== null) return this.takeTurn();
     // 不到門檻的尾巴也丟掉，下一句才不會沿用上一段的開始時間
-    if (this.voicedMs > 0) this.shortBlips += 1;
-    this.candidateStart = null;
-    this.voicedMs = 0;
+    this.dropCandidate();
     this.silenceMs = 0;
     this.lastVoiceEnd = 0;
     return null;
+  }
+
+  // 沒算成一句的聲音（雜音）
+  dropCandidate() {
+    if (this.candidateStart !== null) this.shortBlips += 1;
+    this.candidateStart = null;
   }
 
   // 底噪量不到（還沒聽過沒人講話時的聲音、也還不到 1 秒）是 0，只用固定門檻
@@ -128,7 +161,6 @@ export class AudioTurnDetector {
   takeTurn() {
     const turn = { startMs: this.activeStart, endMs: this.lastVoiceEnd };
     this.candidateStart = null;
-    this.voicedMs = 0;
     this.silenceMs = 0;
     this.activeStart = null;
     this.lastVoiceEnd = 0;

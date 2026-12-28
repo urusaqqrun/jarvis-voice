@@ -77,7 +77,7 @@ test('畫面上下文合併：每段都留著，太長從最長那段前面砍�
   assert.equal(core.joinScreen(['a'.repeat(30), 'b'.repeat(30)], { maxChars: 21 }), `${'a'.repeat(10)}\n${'b'.repeat(10)}`);
 });
 
-test('斷句：有聲音但不到 180 ms 的不算一句，記下次數給 log 用', () => {
+test('斷句：有聲音但不到 120 ms 的不算一句，記下次數給 log 用', () => {
   const d = new core.AudioTurnDetector();
   const loud = new Int16Array(2400).fill(8000);
   const quiet = new Int16Array(2400);

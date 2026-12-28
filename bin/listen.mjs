@@ -388,7 +388,7 @@ function trackLevel(samples) {
   const notes = [];
   if (levelPeak === 0) notes.push('完全沒聲音，多半是剛給麥克風權限前就開了，重開麥克風');
   if (levelPeak >= 0.99) notes.push('有爆音（音量到頂），轉寫可能會錯');
-  if (detector.shortBlips) notes.push(`${detector.shortBlips} 次聲音不到 0.18 秒，當雜音沒算成一句`);
+  if (detector.shortBlips) notes.push(`${detector.shortBlips} 次聲音不到 0.12 秒，當雜音沒算成一句`);
   const gotSec = receivedBytes / (SAMPLE_RATE * 2);
   const wallSec = (Date.now() - levelSince) / 1000;
   if (wallSec - gotSec > 0.5) notes.push(`這 ${wallSec.toFixed(1)} 秒只收到 ${gotSec.toFixed(1)} 秒聲音`);
