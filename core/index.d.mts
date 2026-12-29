@@ -162,7 +162,7 @@ export class TurnSplitter {
 export type TranscriptionTarget = string | { url: string; headers?: Record<string, string>; sessionUpdate?: object };
 export type TranscriptionConnect = () => Promise<TranscriptionTarget>;
 /** claimed：「這是我的話」補回來的那句（聲紋擋掉後使用者說是他講的），晚到、照講的順序插回去 */
-export interface TranscriptItemUpdate { id: string; startMs: number; endMs?: number; text: string; final: boolean; claimed?: boolean }
+export interface TranscriptItemUpdate { id: string; startMs: number; endMs?: number; text: string; final: boolean; claimed?: boolean; /** 服務說這一句轉不出來 */ failed?: boolean }
 export type VoiceActivity = 'idle' | 'hearing' | 'recognizing';
 export interface TranscriberOptions {
   connect: TranscriptionConnect;

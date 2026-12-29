@@ -47,7 +47,7 @@ export function permanentError(message) {
 // createTranscriber —— 一條轉寫連線（斷了會自己接回來）。
 //   connect()：回傳 WebSocket 網址，或 { url, headers?, sessionUpdate? }（sessionUpdate 是開線後第一個送出的設定）。
 //   append(bytes)：一段聲音；commit({ startMs, endMs })：一句講完了，回傳這句的序號。
-//   onItem({ id, startMs, endMs, text, final })：每句的字有變就通知（重連時舊連線上沒定案的句子會收成空的、final）。
+//   onItem({ id, startMs, endMs, text, final })：每句的字有變就通知（重連時舊連線上沒定案的句子會收成空的、final）。服務說這一句轉不出來的，字是空的、帶 failed。
 //   onTranscript(全部的字)、onFinal(這句的字, item)：一句定案（Mac 小程式一句一句貼）。
 //   onPending()：等字的句子數變了（畫面顯示「辨識中」用）。onError(error)：放棄了（finish 中就由 finish 丟出去）。
 //   discard(序號)：這句作廢（停一下先送、之後又開口，整句會重送）：它的字不算進全文，也不用等它回來。
@@ -76,7 +76,7 @@ export function createTranscriber({
   voiceprint = null,
   onSkipped,
 }) {
-  const parts = new Map(); // item id → { draft, final, startMs, endMs, sequence, claimed }
+  const parts = new Map(); // item id → { draft, final, startMs, endMs, sequence, claimed, failed }
   const order = [];
   const outgoing = []; // 還沒送的：{ kind: 'audio', bytes } | { kind: 'commit', turn }
   const sent = []; // 已經送給這條連線、還沒拿到逐字稿的聲音與斷句；連線斷了就照原順序重送
@@ -143,7 +143,7 @@ export function createTranscriber({
   const publishItem = (id) => {
     const part = ensurePart(id);
     if (part.dropped) onItem?.({ id, startMs: part.startMs ?? elapsed(), endMs: part.endMs, text: '', final: true });
-    else onItem?.({ id, startMs: part.startMs ?? elapsed(), endMs: part.endMs, text: part.final ?? part.draft, final: part.final !== null, ...(part.claimed ? { claimed: true } : {}) });
+    else onItem?.({ id, startMs: part.startMs ?? elapsed(), endMs: part.endMs, text: part.final ?? part.draft, final: part.final !== null, ...(part.claimed ? { claimed: true } : {}), ...(part.failed ? { failed: true } : {}) });
   };
   const publish = () => onTranscript?.(transcript(true));
 
@@ -375,6 +375,7 @@ export function createTranscriber({
     if (event.type === 'conversation.item.input_audio_transcription.failed' && event.item_id) {
       // 只有這一句轉不出來：這句當成沒有字，後面照常轉
       note(`item failed ${reason}`);
+      ensurePart(event.item_id).failed = true;
       finalize(event.item_id, '');
       maybeResolveFinish();
       return;

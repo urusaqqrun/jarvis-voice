@@ -365,7 +365,7 @@ test('即時轉寫：送出 commit 後連線斷了、字沒回來，重連時那
 });
 
 test('即時轉寫：空的 commit、一句轉不出來，都照常往下轉', async () => {
-  const { session, errors, speak } = startSpeech();
+  const { session, items, errors, speak } = startSpeech();
   await tick();
   const socket = FakeSocket.all[0];
   socket.open();
@@ -380,6 +380,9 @@ test('即時轉寫：空的 commit、一句轉不出來，都照常往下轉', a
   socket.emit({ type: 'input_audio_buffer.committed', item_id: 'bad' });
   socket.emit({ type: 'conversation.item.input_audio_transcription.failed', item_id: 'bad', error: { message: 'could not transcribe' } });
   assert.ok(await second > 0);
+  const lost = items.get('bad');
+  assert.deepEqual([lost.text, lost.final, lost.failed], ['', true, true]);
+  assert.ok(lost.endMs > lost.startMs);
   assert.equal(FakeSocket.all.length, 1);
   assert.deepEqual(errors, []);
   session.close();
