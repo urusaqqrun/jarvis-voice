@@ -628,3 +628,42 @@ test('這是我的話（前端記樣本）：onClaim 記成你的、存檔，錄
   assert.equal(saved.model, core.REMOTE_VOICEPRINT_MODEL);
   assert.equal(remote.transcription.onClaim({ type: 'voiceprint.turn', commit_event_id: 'y', pass: false, score: 0.1, seconds: 4, embedding: null }), false, '沒有聲紋：不記');
 });
+
+test('講話中先回的聲紋：要了才在設定裡帶 partial；現在這句的交給 onPartial，講完那句晚到的不算；重連後從頭數', async () => {
+  const heard = [];
+  const voiceprint = { config: () => null, partial: true, onPartial: (event) => heard.push(event.seconds) };
+  const { session, say, play } = startSpeech(voiceprint);
+  await tick();
+  const socket = FakeSocket.all[0];
+  socket.open();
+  assert.equal(socket.sent[0].partial, true);
+  assert.equal(socket.sent[0].reference, null);
+  socket.emit({ type: 'voiceprint.ready', model: core.REMOTE_VOICEPRINT_MODEL });
+
+  play([[false, 10], [true, 12]]);
+  socket.emit({ type: 'voiceprint.partial', turn: 0, seconds: 1, embedding: [1, 0] });
+  play([[false, 12]]);
+  await tick(300);
+  assert.equal(socket.of('input_audio_buffer.commit').length, 1);
+  socket.emit({ type: 'voiceprint.partial', turn: 0, seconds: 2, embedding: [1, 0] });
+  socket.emit({ type: 'voiceprint.partial', turn: 1, seconds: 3, embedding: [1, 0] });
+  assert.deepEqual(heard, [1, 3]);
+
+  socket.drop();
+  await tick(50);
+  const again = FakeSocket.all[1];
+  again.open();
+  assert.equal(again.of('input_audio_buffer.commit').length, 1, '還沒拿到字的那句重送');
+  again.emit({ type: 'voiceprint.partial', turn: 1, seconds: 1, embedding: [1, 0] });
+  assert.deepEqual(heard, [1, 3, 1]);
+  session.close();
+});
+
+test('沒要講話中先回的聲紋：設定裡沒有 partial', async () => {
+  const { session } = startSpeech({ config: () => GATE });
+  await tick();
+  const socket = FakeSocket.all[0];
+  socket.open();
+  assert.equal('partial' in socket.sent[0], false);
+  session.close();
+});

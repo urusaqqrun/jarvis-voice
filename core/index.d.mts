@@ -188,6 +188,8 @@ export interface TranscriberOptions {
 export interface SkippedTurn { sequence: number; startMs: number; endMs: number; seconds: number | null; score: number | null; claiming: boolean }
 /** 後端每句回來的聲紋結果 */
 export interface VoiceprintTurnEvent { type: 'voiceprint.turn'; commit_event_id: string; pass: boolean; score: number | null; seconds: number; embedding: number[] | null; ms?: number }
+/** 這句還在講就先回的聲紋：turn 是這條連線的第幾句，seconds 是聽到第幾秒 */
+export interface VoiceprintPartialEvent { type: 'voiceprint.partial'; turn: number; seconds: number; embedding: number[] }
 export interface TranscriptionVoiceprint {
   /** 要後端用哪一版算聲紋（REMOTE_VOICEPRINT_MODEL）；沒給，後端照最早那版 */
   model?: string;
@@ -196,6 +198,9 @@ export interface TranscriptionVoiceprint {
   onReady?(info: { model?: string }): boolean;
   /** 每句的結果；回傳 true＝擋法變了，再送一次 */
   onTurn?(event: VoiceprintTurnEvent): boolean;
+  /** 要這句還在講的時候就先回聲紋（後端滿 1、2、3 秒各回一次），交給 onPartial；後端沒有這個就不會叫 */
+  partial?: boolean;
+  onPartial?(event: VoiceprintPartialEvent): void;
   /** 「這是我的話」：擋掉的那句使用者說是他講的；回傳 true＝擋法變了，再送一次 */
   onClaim?(event: VoiceprintTurnEvent): boolean;
   /** 這個後端不會擋（舊版、沒裝模型）：照常轉寫，畫面別再顯示「正在建立聲紋」 */

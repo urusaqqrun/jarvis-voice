@@ -9,6 +9,7 @@
 //     每句 commit 前送 voiceprint.turn_info（這句講了幾秒）；後端算聲紋，不像就整句不送 OpenAI，回 voiceprint.turn。
 //     接著上一句講的短句（core/voiceprint.mjs 的 continuationGate）：commit 前先送一份短句門檻換成長句的 voiceprint.config，commit 後送回原本的。
 //     舊後端不認這些事件（OpenAI 回錯，帶 voiceprint_ 開頭的 event_id）：記成不支援、不重連，照常轉寫。
+//     voiceprint.partial 開著：這句還在講，後端就先回目前的聲紋（voiceprint.partial，滿 1、2、3 秒各一次），交給 onPartial。
 //   - 「這是我的話」（claim）：後端擋掉的那句，聲音先留在這裡（最多 MAX_HELD 句）。使用者說是他講的，就另開一條連線只轉這句
 //     （transcribeClip，不送聲紋設定，後端不擋），字照講的順序放回去（onItem 帶 claimed）；聲紋那邊記成你的（voiceprint.onClaim），
 //     擋法變了再送一次設定。不像你的話平常照樣不轉寫，按了才轉。
@@ -56,6 +57,7 @@ export function permanentError(message) {
 //   voiceprint：{ config() → 擋法或 null, onReady(info) → 擋法變了?, onTurn(event) → 擋法變了?, onUnsupported() }（core/voiceprint.mjs 的
 //     createRemoteVoiceprint().transcription）。後端擋掉的句子當成沒有字（不等字、不重送）。updateVoiceprint()：擋法變了再送一次。
 //     onUnsupported：這個後端不會擋（舊版、沒裝模型），畫面別再顯示「正在建立聲紋」。
+//     partial、onPartial(event)：這句還在講就先拿到的聲紋；已經講完的那句不再叫。
 //   onSkipped(句子)：聲紋擋掉、還可以補回的句子有變（多一句、補回來、作廢）：[{ sequence, startMs, endMs, seconds, score, claiming }]。
 //     claim(序號)：「這是我的話」，補回那句（見檔頭）。
 export function createTranscriber({
@@ -103,6 +105,7 @@ export function createTranscriber({
   let finishReject = null;
   let openWaiters = [];
   let voiceprintState = 'unknown'; // unknown（還沒回）、ready（後端會擋）、unsupported（舊後端）
+  let commitsSent = 0; // 這條連線送出幾句了：講話中先回的聲紋（voiceprint.partial）用它認是不是現在這句
   const voiceprintSeen = new Set(); // 已經交給 onTurn 的句子（斷線重送同一句不記兩次樣本）
   // 接著講的短句看上一句（core/voiceprint.mjs 的 continuationGate）：送出去等判斷的句子 commit event_id → { sequence, endMs }，
   // lastJudged 是序號最大的那句判過的結果
@@ -208,6 +211,7 @@ export function createTranscriber({
     threshold: gate?.threshold ?? null,
     short_threshold: gate?.shortThreshold ?? null,
     min_seconds: gate?.minSeconds ?? null,
+    ...(voiceprint?.partial ? { partial: true } : {}),
   });
   const sendVoiceprintConfig = (socket = ws) => {
     if (!voiceprintOn() || !socket || socket.readyState !== 1) return;
@@ -275,6 +279,7 @@ export function createTranscriber({
           }));
         }
         ws.send(JSON.stringify({ type: 'input_audio_buffer.commit', event_id: op.turn.eventId }));
+        commitsSent += 1;
         if (continued) sendVoiceprintConfig();
       }
       sent.push(op);
@@ -305,6 +310,10 @@ export function createTranscriber({
       }
       voiceprintState = 'ready';
       if (voiceprint?.onReady?.(event)) sendVoiceprintConfig();
+      return;
+    }
+    if (event.type === 'voiceprint.partial') {
+      if (event.turn === commitsSent) voiceprint?.onPartial?.(event);
       return;
     }
     if (event.type === 'voiceprint.turn') {
@@ -425,6 +434,7 @@ export function createTranscriber({
         // 聲紋的擋法要在聲音之前到（後端從第一句就照它擋）
         sendVoiceprintConfig(socket);
         wsOpen = true;
+        commitsSent = 0;
         connectedAt = Date.now();
         flush();
         const waiters = openWaiters;
